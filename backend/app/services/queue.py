@@ -104,6 +104,54 @@ def _company_email_today(db: Session, company_id: int, config: dict) -> bool:
     return count > 0
 
 
+def _company_emails_today(db: Session, company_id: int, config: dict) -> int:
+    start = now_local(config).replace(hour=0, minute=0, second=0, microsecond=0)
+    return (
+        db.query(func.count(Email.id))
+        .join(Contact, Email.contact_id == Contact.id)
+        .filter(
+            Contact.company_id == company_id,
+            Email.created_at >= start.replace(tzinfo=None),
+        )
+        .scalar()
+        or 0
+    )
+
+
+def _campaign_config(config: dict) -> dict:
+    campaign = (config.get("queue") or {}).get("sheet_campaign") or {}
+    return {
+        "enabled": bool(campaign.get("enabled", False)),
+        "companies_per_day": int(campaign.get("companies_per_day", 0) or 0),
+        "contacts_per_company_per_day": int(
+            campaign.get("contacts_per_company_per_day", 1) or 1
+        ),
+        "company_order": campaign.get("company_order", "least_contacted_first"),
+    }
+
+
+def _sheet_companies(db: Session, config: dict) -> list[int]:
+    """
+    Sheet companies ordered for a day-by-day campaign: companies never contacted
+    come first, then the ones contacted longest ago.
+    """
+    rows = (
+        db.query(
+            Contact.company_id,
+            func.max(Email.created_at),
+        )
+        .outerjoin(Email, Email.contact_id == Contact.id)
+        .filter(Contact.source == "sheet")
+        .group_by(Contact.company_id)
+        .all()
+    )
+    never = [cid for cid, last_at in rows if last_at is None]
+    touched = sorted(
+        (last_at, cid) for cid, last_at in rows if last_at is not None
+    )
+    return never + [cid for _last, cid in touched]
+
+
 def _company_contact_count(db: Session, company_id: int) -> int:
     return (
         db.query(func.count(func.distinct(Email.contact_id)))
@@ -198,7 +246,13 @@ def _queue_application(db, account, contact, job, config, result: BuildResult) -
 
 def _queue_outreach(db, account, contact, config, result: BuildResult) -> bool:
     company_id = contact.company_id
-    if _company_email_today(db, company_id, config):
+    campaign = _campaign_config(config)
+    per_company_per_day = campaign.get("contacts_per_company_per_day") or 1
+    if campaign.get("enabled"):
+        if _company_emails_today(db, company_id, config) >= per_company_per_day:
+            result.skip("company_already_emailed_today")
+            return False
+    elif _company_email_today(db, company_id, config):
         result.skip("company_already_emailed_today")
         return False
     max_total = (config.get("queue") or {}).get("max_contacts_per_company", 2)
@@ -303,6 +357,7 @@ def build_queue(db: Session, config: dict | None = None) -> BuildResult:
     if account_b and not account_b.paused:
         remaining = remaining_cap(db, account_b, config)
         if remaining > 0:
+            campaign = _campaign_config(config)
             preferred = {
                 cid
                 for (cid,) in db.query(Job.company_id)
@@ -320,6 +375,28 @@ def build_queue(db: Session, config: dict | None = None) -> BuildResult:
                 .all()
             )
             contacts.sort(key=lambda c: (c.company_id not in preferred, c.id))
+
+            if campaign.get("enabled"):
+                per_day = campaign.get("companies_per_day") or 0
+                order = _sheet_companies(db, config)
+                allowed_companies = set(order)
+                if per_day > 0:
+                    companies_with_contact_today = {
+                        cid
+                        for (cid,) in db.query(Contact.company_id)
+                        .join(Email, Email.contact_id == Contact.id)
+                        .filter(
+                            Email.created_at
+                            >= now_local(config)
+                            .replace(hour=0, minute=0, second=0, microsecond=0, tzinfo=None)
+                        )
+                        .distinct()
+                        .all()
+                    }
+                    fresh = [cid for cid in order if cid not in companies_with_contact_today]
+                    allowed_companies = set(fresh[:per_day])
+                contacts = [c for c in contacts if c.company_id in allowed_companies]
+
             for contact in contacts:
                 if remaining <= 0:
                     break

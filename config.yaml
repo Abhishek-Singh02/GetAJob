@@ -69,6 +69,14 @@ accounts:
 queue:
   max_contacts_per_company: 2
   max_per_company_per_day: 1
+  # Day-by-day campaign over the imported HR sheet (account B).
+  # When enabled, each run targets `companies_per_day` companies that have not
+  # been contacted today, one contact per company, prioritising companies that
+  # have never been emailed.
+  sheet_campaign:
+    enabled: false
+    companies_per_day: 10
+    contacts_per_company_per_day: 1
   # Safety allowlist. When non-empty, ONLY these recipient addresses may be
   # queued. Clear it (set to []) only for a deliberate full-list campaign.
   allowed_contact_emails:
