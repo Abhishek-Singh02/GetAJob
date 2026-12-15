@@ -78,6 +78,31 @@ class ContactOut(ORMBase):
     status: str
 
 
+class CompanyOut(ORMBase):
+    id: int
+    name: Optional[str] = None
+    normalized_name: Optional[str] = None
+    domain: Optional[str] = None
+    notes: Optional[str] = None
+    contact_count: int = 0
+    valid_contact_count: int = 0
+    queued_count: int = 0
+    sent_count: int = 0
+    replied_count: int = 0
+    bounced_count: int = 0
+    new_contact_count: int = 0
+    contacted_today: int = 0
+    emails_today: int = 0
+    last_contacted_at: Optional[datetime] = None
+    job_count: int = 0
+    shortlisted_jobs: int = 0
+
+
+class CompanyListOut(BaseModel):
+    total: int
+    items: List[CompanyOut]
+
+
 class TemplateOut(ORMBase):
     id: int
     name: str

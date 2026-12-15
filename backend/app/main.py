@@ -6,6 +6,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from backend.app.api import (
     accounts,
+    companies,
     contacts,
     emails,
     imports,
@@ -118,6 +119,7 @@ app.add_middleware(
 for module in (
     jobs,
     contacts,
+    companies,
     templates,
     accounts,
     emails,
