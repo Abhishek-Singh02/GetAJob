@@ -9,6 +9,7 @@ export const metadata: Metadata = {
 };
 
 const nav = [
+  { href: "/dashboard", label: "Dashboard" },
   { href: "/jobs", label: "Jobs" },
   { href: "/today", label: "Today" },
   { href: "/companies", label: "Companies" },
@@ -27,7 +28,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           <div className="min-h-screen">
             <header className="border-b border-slate-200 bg-white">
               <div className="mx-auto flex max-w-6xl items-center gap-6 px-4 py-3">
-                <Link href="/jobs" className="font-semibold">
+                <Link href="/dashboard" className="font-semibold">
                   GetAJob
                 </Link>
                 <nav className="flex gap-4 text-sm text-slate-600">

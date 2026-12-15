@@ -78,6 +78,102 @@ export type CompanySummary = {
   sent_today: number;
 };
 
+export type ActionItem = {
+  id: string;
+  severity: "critical" | "warning" | "info";
+  title: string;
+  detail: string;
+  cta: string;
+  href: string;
+};
+
+export type FunnelStage = { stage: string; value: number };
+
+export type TrendPoint = {
+  date: string;
+  sent: number;
+  queued: number;
+  replied: number;
+  bounced: number;
+};
+
+export type OverviewAccount = {
+  label: string;
+  role: string | null;
+  address: string;
+  paused: boolean;
+  paused_reason: string | null;
+  sent_total: number;
+  cap_today: number;
+  sent_today: number;
+  remaining_today: number;
+};
+
+export type Overview = {
+  generated_at: string;
+  mode: "live" | "dry_run";
+  dry_run: boolean;
+  send_window: {
+    window: string;
+    days: string[];
+    within_window: boolean;
+    timezone: string;
+  };
+  jobs: {
+    total: number;
+    by_status: Record<string, number>;
+    awaiting_score: number;
+    shortlisted: number;
+    shortlisted_without_contact: number;
+    avg_score: number | null;
+    profiles_missing: string[];
+  };
+  contacts: { total: number; valid: number; new: number; invalid: number };
+  companies: {
+    total: number;
+    touched: number;
+    untouched: number;
+    today: number;
+    coverage_pct: number;
+  };
+  emails: {
+    total: number;
+    sent: number;
+    sent_today: number;
+    today: number;
+    replied: number;
+    replied_today: number;
+    bounced: number;
+    failed: number;
+    queued: number;
+    reply_rate: number | null;
+    bounce_rate: number | null;
+  };
+  suppressions: number;
+  trend: TrendPoint[];
+  funnel: { jobs: FunnelStage[]; contacts: FunnelStage[] };
+  accounts: OverviewAccount[];
+  campaign: {
+    enabled: boolean;
+    companies_per_day: number;
+    contacts_per_company_per_day: number;
+    allowlist_size: number;
+    allowlist_restricted: boolean;
+  };
+  action_items: ActionItem[];
+  recent_activity: {
+    id: number;
+    subject: string;
+    status: string;
+    kind: string;
+    account_label: string;
+    contact_name: string | null;
+    company_name: string | null;
+    sent_at: string | null;
+    error: string | null;
+  }[];
+};
+
 export type Template = {
   id: number;
   name: string;
@@ -173,6 +269,7 @@ export const api = {
     return request<CompanyList>(`/companies${q ? `?${q}` : ""}`);
   },
   companySummary: () => request<CompanySummary>("/companies/summary"),
+  overview: () => request<Overview>("/overview"),
 
   templates: () => request<Template[]>("/templates"),
   templateVariables: () => request<string[]>("/templates/variables"),
