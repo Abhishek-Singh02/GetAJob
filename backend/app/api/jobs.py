@@ -1,0 +1,75 @@
+from fastapi import APIRouter, Depends, HTTPException, Query
+from sqlalchemy.orm import Session
+
+from backend.app.api.deps import get_db
+from backend.app.models import Job, JobStatus
+from backend.app.schemas import JobOut, JobUpdate
+from backend.app.services.matcher import build_resume_profiles, score_pending_jobs
+
+router = APIRouter(prefix="/jobs", tags=["jobs"])
+
+
+@router.post("/profiles/build")
+def build_profiles(force: bool = Query(False), db: Session = Depends(get_db)):
+    """Extract structured resume profiles (LLM) and cache them on the documents."""
+    return build_resume_profiles(db, force=force)
+
+
+@router.post("/score")
+def score_jobs(limit: int = Query(20, le=200), db: Session = Depends(get_db)):
+    """Score pending jobs against the cached resume profiles."""
+    return score_pending_jobs(db, limit=limit)
+
+
+@router.get("", response_model=list[JobOut])
+def list_jobs(
+    status: str | None = Query(None),
+    source: str | None = Query(None),
+    company: str | None = Query(None),
+    min_score: float | None = Query(None),
+    limit: int = Query(100, le=1000),
+    offset: int = Query(0, ge=0),
+    db: Session = Depends(get_db),
+):
+    query = db.query(Job)
+    if status:
+        query = query.filter(Job.status == status)
+    if source:
+        query = query.filter(Job.source == source)
+    if company:
+        query = query.filter(Job.company_name.ilike(f"%{company}%"))
+    if min_score is not None:
+        query = query.filter(Job.score >= min_score)
+    query = query.order_by(Job.score.desc().nullslast(), Job.created_at.desc())
+    return query.offset(offset).limit(limit).all()
+
+
+@router.get("/{job_id}", response_model=JobOut)
+def get_job(job_id: int, db: Session = Depends(get_db)):
+    job = db.get(Job, job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail="Job not found")
+    return job
+
+
+@router.patch("/{job_id}", response_model=JobOut)
+def update_job(job_id: int, payload: JobUpdate, db: Session = Depends(get_db)):
+    job = db.get(Job, job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail="Job not found")
+
+    if payload.status is not None:
+        try:
+            job.status = JobStatus(payload.status)
+        except ValueError:
+            raise HTTPException(status_code=400, detail=f"Invalid status: {payload.status}")
+    if payload.resume_choice is not None:
+        if payload.resume_choice not in ("A", "B"):
+            raise HTTPException(status_code=400, detail="resume_choice must be A or B")
+        job.resume_choice = payload.resume_choice
+    if payload.role_family is not None:
+        job.role_family = payload.role_family
+
+    db.commit()
+    db.refresh(job)
+    return job
