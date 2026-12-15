@@ -2,7 +2,12 @@ import pytest
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from backend.app.models import Base
-from backend.app.services.importer import import_hr_sheet
+from backend.app.services.importer import (
+    company_name_from_domain,
+    import_hr_sheet,
+    normalize_company_name,
+    resolve_company_name,
+)
 import os
 
 # Use in-memory DB for tests
@@ -41,3 +46,19 @@ def test_importer():
     assert db.query(Company).count() > 0
     assert db.query(Contact).count() > 0
     db.close()
+
+
+def test_company_name_from_domain():
+    assert company_name_from_domain("hpl.co.in") == "Hpl"
+    assert company_name_from_domain("www.acme.com") == "Acme"
+    assert company_name_from_domain("hr.example.com") == "Example"
+    assert company_name_from_domain(None) is None
+    assert company_name_from_domain("acme") is None
+
+
+def test_resolve_company_name_falls_back_to_domain_for_placeholders():
+    assert resolve_company_name("Acme Corp", "acme.com") == "Acme Corp"
+    assert resolve_company_name("Co", "hpl.co.in") == "Hpl"
+    assert resolve_company_name(None, "acme.com") == "Acme"
+    assert resolve_company_name("Co", None) == "Co"
+    assert normalize_company_name("Acme Corp") == "acme"

@@ -17,12 +17,42 @@ SUFFIXES = [
 ]
 _SUFFIX_RE = re.compile(r"\b(" + "|".join(SUFFIXES) + r")\b")
 
+# Placeholder values some sheets use instead of a real company name. When the
+# company name is one of these, the domain is the only reliable identifier.
+GENERIC_COMPANY_NAMES = {"co", "company", "hr", "team", "xyz", "na", "n/a", "none", "-"}
+
 
 def normalize_company_name(name: str) -> str:
     name = str(name).lower()
     name = _SUFFIX_RE.sub("", name)
     name = re.sub(r"[^\w\s]", "", name)
     return name.strip()
+
+
+def company_name_from_domain(domain: str | None) -> str | None:
+    """Best-effort display name from a domain, e.g. hpl.co.in -> Hpl."""
+    if not domain:
+        return None
+    parts = [p for p in str(domain).strip().lower().split(".") if p]
+    if len(parts) < 2:
+        return None
+    root = parts[0]
+    if root in ("www", "mail", "email", "hr", "jobs", "careers", "career"):
+        if len(parts) < 3:
+            return None
+        root = parts[1]
+    if not root:
+        return None
+    return root.replace("-", " ").replace("_", " ").title()
+
+
+def resolve_company_name(raw_company, domain: str | None) -> str:
+    """Use the sheet's company name, falling back to the domain when generic."""
+    candidate = str(raw_company).strip() if raw_company is not None else ""
+    if candidate and candidate.lower() not in GENERIC_COMPANY_NAMES:
+        return candidate
+    derived = company_name_from_domain(domain)
+    return derived or candidate or "Unknown"
 
 
 def _syntax_domain(email: str) -> tuple[bool, str | None, str | None]:
@@ -54,6 +84,7 @@ def import_hr_sheet(file_path: str, column_mapping: dict) -> dict:
     email_col = column_mapping["email"]
     name_col = column_mapping.get("name")
     role_col = column_mapping.get("role")
+    domain_col = column_mapping.get("domain")
 
     # Pass 1: syntax-validate all emails and collect unique domains.
     parsed = []
@@ -79,7 +110,11 @@ def import_hr_sheet(file_path: str, column_mapping: dict) -> dict:
     try:
         for row, email, ok, domain, _err in parsed:
             raw_company = row.get(company_col)
-            normalized = normalize_company_name(raw_company)
+            sheet_domain = str(row.get(domain_col)).strip().lower() if domain_col else None
+            if sheet_domain in ("", "nan", "none"):
+                sheet_domain = None
+            company_name = resolve_company_name(raw_company, sheet_domain or domain)
+            normalized = normalize_company_name(company_name)
 
             company = (
                 db.query(Company)
@@ -87,9 +122,15 @@ def import_hr_sheet(file_path: str, column_mapping: dict) -> dict:
                 .first()
             )
             if not company:
-                company = Company(name=raw_company, normalized_name=normalized)
+                company = Company(
+                    name=company_name,
+                    normalized_name=normalized,
+                    domain=sheet_domain or domain,
+                )
                 db.add(company)
                 db.flush()
+            elif company.domain is None and (sheet_domain or domain):
+                company.domain = sheet_domain or domain
 
             if db.query(Contact).filter(Contact.email == email).first():
                 continue
