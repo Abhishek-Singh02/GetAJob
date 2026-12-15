@@ -1,0 +1,76 @@
+search_profiles:
+  - name: frontend-fullstack
+    terms: ["react developer", "next.js developer", "full stack developer", "frontend engineer"]
+    locations: ["Pune", "Remote India", "Bengaluru"]
+    sites: [indeed, naukri]
+    hours_old: 72
+    results_wanted: 50
+    country_indeed: India
+
+linkedin:
+  enabled: false
+  results_wanted: 20
+
+matching:
+  prefilter_min_keyword_hits: 2
+  min_score_to_queue: 70
+  # Hard requirements applied before the LLM scores a job.
+  target_locations: ["pune", "remote", "work from home", "wfh"]
+  target_location_regions: ["mh, india", "maharashtra", "pune, maharashtra"]
+  target_role_keywords:
+    frontend: ["frontend", "front-end", "react", "next.js", "ui engineer", "web developer"]
+    backend: ["backend", "back-end", "back end", "node", "api", "server", "microservice"]
+    fullstack: ["fullstack", "full stack", "full-stack"]
+    senior: ["senior", "staff", "lead", "principal", "architect"]
+  max_ctc_lpa: 20
+  min_ctc_lpa: 18
+
+sending:
+  timezone: Asia/Kolkata
+  window: "10:00-17:30"
+  days: [mon, tue, wed, thu, fri]
+  delay_seconds: [120, 300]
+  bounce_pause_threshold: 0.05
+  bounce_window: 20
+  followup_after_days: 6
+  followups_enabled: false
+  reply_to: ""
+
+# Candidate profile used in every outbound email.
+profile:
+  name: "Abhishek Singh"
+  title: "Senior Software Engineer (Frontend / Fullstack)"
+  phone: "+91 87964 26714"
+  email: "abhishek9502as@gmail.com"
+  location: "Pune, India"
+  remote: "Open to remote / hybrid across India"
+  portfolio_url: "https://abhishek-singh.vercel.app"
+  github_url: "https://github.com/Abhishek-Singh02"
+  linkedin_url: "https://www.linkedin.com/in/abhishekysingh"
+  years_experience: 4
+  expected_ctc: "18-20 LPA"
+  notice_period: "Immediately available (0 days)"
+  roles: "Frontend Engineer, Fullstack Engineer, Senior Software Engineer"
+  stack: "React, Next.js, TypeScript, React Native, Node.js, NestJS, Express, PostgreSQL, MongoDB, Redis, Docker, AWS"
+  highlights:
+    - "Led a legacy-to-Next.js migration for global branches and cut API integration time by about half"
+    - "Built an end-to-end CRM (React, Next.js, NestJS, MongoDB) as the sole engineer, delivered in under 15 days"
+    - "Shipped real-time features with NestJS, CQRS, Inngest and Redis for a live-event app with 27K+ users"
+  target_companies: "product and engineering teams building at scale"
+
+accounts:
+  A:
+    role: targeted
+    ramp: {days_1_3: 10, days_4_7: 20, week_2: 30, week_3_plus: 40}
+  B:
+    role: bulk
+    ramp: {days_1_3: 8, days_4_7: 12, week_2: 18, week_3_plus: 25, week_4_plus: 30}
+
+queue:
+  max_contacts_per_company: 2
+  max_per_company_per_day: 1
+  # Safety allowlist. When non-empty, ONLY these recipient addresses may be
+  # queued. Clear it (set to []) only for a deliberate full-list campaign.
+  allowed_contact_emails:
+    - "abhishek9502as@gmail.com"
+    - "singhabhishek9502as@gmail.com"
