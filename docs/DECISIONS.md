@@ -59,3 +59,26 @@
   `config.yaml -> profile` and is editable from the Settings page. Templates
   read it through the template context, so a profile change requires no
   template edits.
+- [2026-12-15] Sheet placeholder company names (`Co`, `Company`, `HR`, ...) are
+  not trusted: the importer derives the company name from the sheet's `domain`
+  column (falling back to the email domain) and stores that domain on
+  `Company`. Without this, 49 contacts across 49 different companies were
+  bucketed under a single bogus company.
+- [2026-12-15] Company campaign state is derived at query time from
+  `emails` joined to `contacts` rather than stored on a new table. This keeps
+  the migration surface at zero and guarantees the dashboard can never drift
+  from the actual email history.
+- [2026-12-15] The sheet campaign (`queue.sheet_campaign`) is off by default.
+  It changes who is reachable, so enabling it is a deliberate act, not a
+  default. It is independent of `DRY_RUN`, so the exact daily schedule can be
+  rehearsed safely before live sending is enabled.
+- [2026-12-15] The dashboard reads a single aggregated endpoint (`GET
+  /overview`) rather than fanning out to a dozen list endpoints. The aggregate
+  is computed server-side in one pass so the page stays fast with ~1.6k
+  companies and ~2.2k contacts.
+- [2026-12-15] Dashboard charts use Recharts v3 and icons use lucide-react.
+  Recharts v2 is deprecated upstream and v3 is the maintained branch.
+- [2026-12-15] The dashboard shows "next actions" rather than a wall of
+  counters. Each action is derived from a real condition (paused account,
+  bounce rate over threshold, queue built but unsent, jobs awaiting scoring,
+  campaign off, allowlist active) and links to the page that resolves it.

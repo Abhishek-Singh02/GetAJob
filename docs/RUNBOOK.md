@@ -38,16 +38,22 @@ make lint         # python compileall + tsc --noEmit
 ```
 
 ## Daily loop
-1. Open http://localhost:3000/today.
-2. Check the account cards; resume a paused account on `/accounts` if needed.
-3. **Build queue** -> read the preview -> **Skip** anything unwanted.
-4. **Start today's run**. The sender sends one email every 2-5 min inside the
+1. Open http://localhost:3000 - it lands on the Dashboard.
+2. Read the "Needs attention" items (paused account, high bounce rate, queue
+   built but not sent, jobs awaiting score, campaign off, allowlist state).
+   Each item links straight to the page where you fix it.
+3. Check "Today's capacity" (sends left per account) and the LIVE / DRY RUN
+   and send-window pills.
+4. Open http://localhost:3000/today.
+5. Check the account cards; resume a paused account on `/accounts` if needed.
+6. **Build queue** -> read the preview -> **Skip** anything unwanted.
+7. **Start today's run**. The sender sends one email every 2-5 min inside the
    `sending.window` (default 10:00-17:30 IST, Mon-Fri).
-5. **Stop** halts after the current message.
-6. Review `/companies` (who was contacted today) and `/log` (status, errors).
+8. **Stop** halts after the current message.
+9. Review `/companies` (who was contacted today) and `/log` (status, errors).
 
 Re-running "Build queue" on the same day is safe: companies already emailed
-today are skipped.
+today are skipped. The Dashboard refreshes itself every 15 seconds.
 
 ## Common tasks
 - Import HR sheet (API): `POST /import/contacts` (multipart `file` +
@@ -62,6 +68,7 @@ today are skipped.
 - Start/stop a run: `POST /runs/start`, `POST /runs/stop`.
 - Poll inbox / follow-ups: `POST /tracker/poll`, `POST /tracker/followups`.
 - Company list / summary: `GET /companies`, `GET /companies/summary`.
+- Dashboard snapshot (funnel, trend, actions): `GET /overview`.
 
 ## Sheet campaign (account B)
 `config.yaml -> queue.sheet_campaign`:

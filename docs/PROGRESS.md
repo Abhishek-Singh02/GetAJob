@@ -59,3 +59,13 @@ Status legend: [ ] todo · [~] in progress · [x] done · [!] blocked
 ## Phase 7 (optional): Career-page finder
 - [x] Lightweight httpx email finder + /contacts/discover (v0, no JS rendering) - 2026-12-15
 - [ ] Full Playwright / Crawl4AI version (deferred; optional)
+
+## Phase 8: Companies view and dashboard
+- [x] Companies API (`GET /companies`, `/companies/summary`, `/companies/{id}`) with per-company campaign state - 2026-12-15
+- [x] Companies dashboard page (server-paginated, searchable, contacted filters) - 2026-12-15
+- [x] Day-by-day sheet campaign for account B (`queue.sheet_campaign`) - 2026-12-15
+- [x] Importer resolves placeholder company names from the domain column - 2026-12-15
+- [x] One-off repair of the bogus "Co" company bucket + domain backfill - 2026-12-15
+- [x] Shared TanStack Table for Jobs / Contacts / Companies / Log - 2026-12-15
+- [x] Dashboard page: KPIs, 14-day pace chart, funnels, capacity, recent activity, prioritised next actions - 2026-12-15
+- [x] `GET /overview` aggregates everything the dashboard shows in one call - 2026-12-15

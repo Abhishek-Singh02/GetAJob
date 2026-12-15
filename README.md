@@ -22,7 +22,7 @@ state and known issues.
 - Email: `aiosmtplib` (SMTP) + `imap-tools` (IMAP tracking), Jinja2 templates
 - Scheduling: APScheduler inside the FastAPI process
 - Dashboard: Next.js 14 (App Router), TypeScript, Tailwind,
-  TanStack Query + TanStack Table
+  TanStack Query + TanStack Table, Recharts (charts), lucide-react (icons)
 
 ## Quick start
 ```bash
@@ -80,20 +80,31 @@ The API starts APScheduler (scrape 2x/day at 08:00 and 18:00, inbox poll every
 
 ### Every day (10 minutes)
 
-1. Open **http://localhost:3000/today**.
-2. Check the account cards — if an account shows **paused** (bounce rate),
+1. Open **http://localhost:3000** — it lands on the **Dashboard**.
+2. Read the **Needs attention** section. It only shows things that actually
+   need a decision: a paused account, a bounce rate above the threshold, a
+   queue that is built but not sent, jobs waiting to be scored, a shortlisted
+   company with no contact, the sheet campaign being off, and the recipient
+   allowlist state. Each item has a button that takes you straight to the
+   page where you fix it.
+3. Check the **Today's capacity** card — sends left per account against the
+   daily ramp cap — and the **LIVE SENDING / DRY RUN** and **send window**
+   pills in the header.
+4. Press **Go to Today** (or open **/today**).
+5. Check the account cards — if an account shows **paused** (bounce rate),
    fix that before anything else; resume it on the **Accounts** page.
-3. Press **Build queue**. The preview lists exactly who will be emailed today:
+6. Press **Build queue**. The preview lists exactly who will be emailed today:
    account A gets applications to shortlisted jobs, account B gets generic
    outreach to the day's sheet companies.
-4. Read the preview. Press **Skip** on anything you do not want.
-5. Press **Start today's run**. The sender sends one email every 2–5 minutes,
+7. Read the preview. Press **Skip** on anything you do not want.
+8. Press **Start today's run**. The sender sends one email every 2–5 minutes,
    only inside the sending window (Mon–Fri, 10:00–17:30 IST by default).
-6. Press **Stop** any time — it finishes the current message and halts.
-7. Check **Companies** to see which companies were contacted today and which
-   are still untouched; check **Log** for send status, errors and replies.
+9. Press **Stop** any time — it finishes the current message and halts.
+10. The Dashboard updates itself every 15 seconds. Check **Companies** to see
+    which companies were contacted today and which are still untouched; check
+    **Log** for send status, errors and replies.
 
-That is the whole loop. You can repeat steps 3–6 if you want to send more
+That is the whole loop. You can repeat steps 6–9 if you want to send more
 within the window; the daily cap and the "one contact per company per day"
 rule still apply.
 
@@ -127,6 +138,7 @@ schedule with `DRY_RUN=true` and then flip to live.
 
 | Task | UI | API |
 |---|---|---|
+| See everything at a glance | Dashboard | `GET /overview` |
 | Build today's queue | Today → Build queue | `POST /queue/build` |
 | Send | Today → Start today's run | `POST /runs/start` |
 | Stop | Today → Stop | `POST /runs/stop` |
@@ -142,6 +154,7 @@ schedule with `DRY_RUN=true` and then flip to live.
 
 | Page | What it is for |
 |---|---|
+| **Dashboard** | The landing page. One screen with the numbers that matter: sent today, company coverage, reply/bounce rate, shortlisted jobs, daily capacity per account, a 14-day outreach pace chart, both funnels, recent activity, and prioritised next actions with CTAs. |
 | **Jobs** | Scraped jobs with score, reason, matched keywords. Shortlist / ignore, pick Resume A or B, open the posting. |
 | **Today** | The daily driver: build the queue, preview it, skip rows, start/stop the run, watch account state. |
 | **Companies** | Every company from the imported sheet with contact counts, sent/replied/bounced counts, emails today, last contacted date. Filter by `never` / `today` / `ever`. |
@@ -153,7 +166,8 @@ schedule with `DRY_RUN=true` and then flip to live.
 
 Jobs, Contacts, Companies and Log are built on a shared TanStack Table
 component (`web/components/ui/data-table.tsx`): sortable columns, a search box
-and row counts, with server-side pagination for the large lists.
+and row counts, with server-side pagination for the large lists. The Dashboard
+uses Recharts for the pace and funnel charts, and lucide-react for icons.
 
 ---
 
