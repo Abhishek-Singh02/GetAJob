@@ -1,0 +1,26 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+.pytest_cache/
+.env
+*.egg-info/
+
+# Data (never commit)
+data/
+!data/.gitkeep
+*.db
+*.db-wal
+*.db-shm
+
+# Node / Next
+web/node_modules/
+web/.next/
+web/.env.local
+web/out/
+web/tsconfig.tsbuildinfo
+npm-debug.log*
+
+# OS
+.DS_Store
