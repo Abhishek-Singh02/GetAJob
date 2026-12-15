@@ -1,0 +1,61 @@
+# Progress
+
+Status legend: [ ] todo · [~] in progress · [x] done · [!] blocked
+
+## Phase 1: Skeleton, DB, scraper
+- [x] Skeleton (FastAPI, structure) - 2026-12-15
+- [x] DB models & migrations - 2026-12-15
+- [x] Config loading - 2026-12-15
+- [x] JobSpy scraper with dedupe + per-site failure isolation - 2026-12-15
+
+## Phase 2: Import and resolver
+- [x] Sheet import with column mapping - 2026-12-15
+- [x] Normalization & email/MX validation (concurrent, cached) - 2026-12-15
+- [x] Fuzzy company matching - 2026-12-15
+- [x] Full ~2.2k-row import in ~16s (< 60s acceptance) - 2026-12-15
+
+## Phase 3: Matcher
+- [x] Resume profile extraction (pypdf + instructor) - 2026-12-15
+- [x] Keyword prefilter (no LLM below threshold) - 2026-12-15
+- [x] instructor-based LLM scoring via OmniRoute - 2026-12-15
+- [x] Cached / skip when already scored - 2026-12-15
+- [x] Resume-choice constrained to A/B (`Literal["A","B"]`) - 2026-12-15
+- [x] Both resume profiles used per job (not just the first) - 2026-12-15
+- [x] Location gate (Pune / remote / Maharashtra region) - 2026-12-15
+- [x] Role-family gate (frontend / backend / fullstack / senior) - 2026-12-15
+- [x] Salary gate against the target CTC band - 2026-12-15
+- [x] Matched-keyword cleaning (short skill names only) - 2026-12-15
+- [x] Callable pipeline: `POST /jobs/profiles/build`, `POST /jobs/score` - 2026-12-15
+- [x] Real run on 54 scraped jobs: 2 shortlisted, 2 scored, 50 filtered - 2026-12-15
+
+## Phase 4: Dashboard
+- [x] REST API (jobs, contacts, templates, accounts, import, scrape, settings, stats) - 2026-12-15
+- [x] Next.js pages: Jobs, Contacts, Templates, Accounts - 2026-12-15
+- [x] Acceptance: filter + shortlist + edit templates + live email preview - 2026-12-15
+- [x] Extra pages: Today, Log, Settings - 2026-12-15
+- [x] Template variables helper in the Templates page - 2026-12-15
+- [x] Candidate profile block editable in Settings - 2026-12-15
+
+## Phase 5: Queue and sender
+- [x] Queue builder (caps, suppressions, company limits, account lock) - 2026-12-15
+- [x] Sender: atomic claim, DRY_RUN .eml, ramp cap, delays, window, pause, stop - 2026-12-15
+- [x] Queue/emails/runs API - 2026-12-15
+- [x] Real self-send to Abhishek's own addresses (verified via Gmail Sent Mail: headers + both PDF attachments) - 2026-12-15
+- [x] Flip DRY_RUN=false - 2026-12-15
+- [x] Recipient allowlist guard (`queue.allowed_contact_emails`) after the 8-address incident - 2026-12-15
+- [x] Professional email templates (role, location, CTC, notice period, portfolio/LinkedIn/GitHub) - 2026-12-15
+
+### Incident: unintended live sends (2026-12-15)
+- [x] 8 outreach emails were sent from account B to real HR contacts while running the self-send test. The queue builder pulled from the full 2191-contact sheet because the account B outreach path is not scoped to the test set.
+- [x] Containment: `DRY_RUN=true` immediately, all 8 addresses added to the suppression list, test rows deleted.
+- [x] Fix: `queue.allowed_contact_emails` allowlist blocks every non-listed recipient in both the application and outreach paths (2176 blocked in verification). Live sending re-enabled only after the allowlist was verified.
+
+## Phase 6: Tracker and follow-ups
+- [x] IMAP polling (imap-tools) for A and B - 2026-12-15
+- [x] Bounce / reply / opt-out detection + suppressions - 2026-12-15
+- [x] Follow-ups (off by default, one max, same thread) - 2026-12-15
+- [x] APScheduler worker (scrape 2x/day, tracker 10 min, followups daily) - 2026-12-15
+
+## Phase 7 (optional): Career-page finder
+- [x] Lightweight httpx email finder + /contacts/discover (v0, no JS rendering) - 2026-12-15
+- [ ] Full Playwright / Crawl4AI version (deferred; optional)

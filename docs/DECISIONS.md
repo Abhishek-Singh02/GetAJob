@@ -1,0 +1,61 @@
+# Decisions
+
+- [2026-12-15] Initial project setup following plan.md.
+- [2026-12-15] Email MX validation performs syntax + our own bounded MX lookup
+  (dnspython, 2s timeout, cached per domain) instead of `email-validator`'s
+  built-in deliverability check, which was slow enough to hang bulk imports.
+  MX lookups across unique domains are now resolved concurrently, bringing a
+  ~2.2k-row import from multi-minute down to ~16s.
+- [2026-12-15] Dashboard stays on Next.js 14.2.35 (latest 14.x). `npm audit`
+  flags server-side advisories fixed only in Next 15/16. This app binds to
+  localhost, uses no `next/image`, no Server Actions, and no rewrites, so the
+  flagged attack surfaces are not reachable. Revisit (upgrade to Next 15+) if
+  the app is ever exposed beyond 127.0.0.1.
+- [2026-12-15] Backend is imported as the `backend.app` package (repo root on
+  PYTHONPATH) so tests and Uvicorn resolve the same module paths. The DB URL is
+  configurable via `DATABASE_URL` for test isolation.
+- [2026-12-15] SMTP send uses port 465 (implicit TLS) as the primary path, per
+  the plan ("465 SSL or 587 STARTTLS"); 587 can be added if 465 is blocked.
+- [2026-12-15] APScheduler runs inside the FastAPI process (scrape 8:00/18:00,
+  inbox poll every 10 min, follow-ups daily). Guarded by `DISABLE_SCHEDULER=1`
+  which the test suite sets so `TestClient` startup does not launch background
+  network jobs.
+- [2026-12-15] Phase 7 implemented as a lightweight httpx-based email finder
+  (`services/career_pages.py`) rather than Playwright/Crawl4AI. It does not
+  render JavaScript; it is a v0 that can be upgraded. Phase 7 is optional.
+- [2026-12-15] DRY_RUN remains `true`. The real self-send gate and flipping to
+  live sending require the user's credentials and explicit sign-off, so they
+  are intentionally not done autonomously.
+- [2026-12-15] Application resume/cover attachment mapping: A = Senior Frontend
+  (`resume_a`/`cover_a`), B = Fullstack (`resume_b`/`cover_b`), seeded in
+  `main.py` from `data/documents/`. Outreach emails default to `resume_a`.
+
+- [2026-12-15] Live sending enabled after the Phase 5 gate passed (self-sends to
+  Abhishek's own addresses verified in Gmail Sent Mail, headers plus both PDF
+  attachments). `DRY_RUN=false` in `.env`.
+- [2026-12-15] Recipients are constrained by `queue.allowed_contact_emails`. An
+  allowlist (not a denylist) is used because the account B outreach path walks
+  the entire imported contact sheet, and a denylist cannot guarantee that only
+  intended recipients are contacted. The list starts with Abhishek's two own
+  addresses and must be widened deliberately.
+- [2026-12-15] LLM models: `LLM_MODEL_FAST=auto/minimax` and
+  `LLM_MODEL_SMART=gemini/gemini-3.1-flash-lite`. `auto/minimax` was chosen
+  because it is the only tested free option that reliably satisfies the strict
+  `Literal["A", "B"]` resume-choice schema (3/3 correct routing). The Groq
+  gpt-oss models fail tool-call validation against that schema, and
+  `auto/best-free` returns 503 when the Groq fallback is reached.
+- [2026-12-15] `ScoreOutput.resume_choice` is `Literal["A", "B"]` rather than a
+  free string. The previous free string let the model return values like
+  "Strong Match", which the queue could not map to a document.
+- [2026-12-15] Matching hard gates live in `config.yaml -> matching`: target
+  location (Pune, remote, and the Maharashtra region since Naukri reports
+  "MH, India"), target role families, and a CTC band. Jobs failing a gate are
+  marked `ignored` with a reason, before any LLM call.
+- [2026-12-15] Matched keywords are filtered to short concrete skill names
+  (max 8, no sentences or experience phrases) before they reach the email body,
+  because the raw LLM output produced unreadable paragraphs in the templates.
+- [2026-12-15] The candidate profile (name, phone, location, portfolio,
+  LinkedIn, GitHub, expected CTC, notice period, stack, highlights) lives in
+  `config.yaml -> profile` and is editable from the Settings page. Templates
+  read it through the template context, so a profile change requires no
+  template edits.
