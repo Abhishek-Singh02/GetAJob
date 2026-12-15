@@ -11,6 +11,7 @@ from backend.app.api import (
     emails,
     imports,
     jobs,
+    overview,
     queue,
     runs,
     scrape,
@@ -130,6 +131,7 @@ for module in (
     settings_api,
     stats,
     tracker_api,
+    overview,
 ):
     app.include_router(module.router)
 
