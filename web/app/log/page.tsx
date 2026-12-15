@@ -1,10 +1,12 @@
 "use client";
 
+import { ColumnDef } from "@tanstack/react-table";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
-import { api } from "@/lib/api";
+import { useMemo, useState } from "react";
+import { api, EmailRecord } from "@/lib/api";
 import { Badge, statusColor } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { DataTable } from "@/components/ui/data-table";
 
 export default function LogPage() {
   const qc = useQueryClient();
@@ -25,6 +27,60 @@ export default function LogPage() {
     mutationFn: api.enqueueFollowups,
     onSuccess: () => qc.invalidateQueries({ queryKey: ["emails"] }),
   });
+
+  const columns = useMemo<ColumnDef<EmailRecord, unknown>[]>(
+    () => [
+      {
+        accessorKey: "id",
+        header: "#",
+        cell: ({ row }) => <span className="font-mono">{row.original.id}</span>,
+      },
+      {
+        accessorKey: "account_label",
+        header: "Acct",
+        cell: ({ row }) => row.original.account_label,
+      },
+      {
+        accessorKey: "kind",
+        header: "Kind",
+        cell: ({ row }) => row.original.kind,
+      },
+      {
+        accessorKey: "subject",
+        header: "Subject",
+        cell: ({ row }) => (
+          <span className="line-clamp-2">{row.original.subject}</span>
+        ),
+      },
+      {
+        accessorKey: "status",
+        header: "Status",
+        cell: ({ row }) => (
+          <Badge color={statusColor(row.original.status)}>{row.original.status}</Badge>
+        ),
+      },
+      {
+        accessorKey: "error",
+        header: "Error",
+        cell: ({ row }) => (
+          <span className="text-xs text-red-600">{row.original.error || ""}</span>
+        ),
+      },
+      {
+        accessorKey: "sent_at",
+        header: "Sent at",
+        cell: ({ row }) =>
+          row.original.sent_at ? (
+            <span className="text-xs text-slate-500">
+              {new Date(row.original.sent_at).toLocaleString()}
+            </span>
+          ) : (
+            <span className="text-xs text-slate-400">–</span>
+          ),
+      },
+    ],
+    [],
+  );
 
   return (
     <div className="space-y-4">
@@ -60,41 +116,14 @@ export default function LogPage() {
       )}
       {emails.error && <p className="text-sm text-red-600">{(emails.error as Error).message}</p>}
 
-      <div className="overflow-hidden rounded-lg border border-slate-200 bg-white">
-        <table className="w-full text-sm">
-          <thead className="bg-slate-50 text-left text-xs uppercase text-slate-500">
-            <tr>
-              <th className="px-3 py-2">#</th>
-              <th className="px-3 py-2">Acct</th>
-              <th className="px-3 py-2">Kind</th>
-              <th className="px-3 py-2">Subject</th>
-              <th className="px-3 py-2">Status</th>
-              <th className="px-3 py-2">Error</th>
-            </tr>
-          </thead>
-          <tbody>
-            {emails.data?.map((e) => (
-              <tr key={e.id} className="border-t border-slate-100">
-                <td className="px-3 py-2 font-mono">{e.id}</td>
-                <td className="px-3 py-2">{e.account_label}</td>
-                <td className="px-3 py-2">{e.kind}</td>
-                <td className="px-3 py-2">{e.subject}</td>
-                <td className="px-3 py-2">
-                  <Badge color={statusColor(e.status)}>{e.status}</Badge>
-                </td>
-                <td className="px-3 py-2 text-red-600">{e.error || ""}</td>
-              </tr>
-            ))}
-            {emails.data && emails.data.length === 0 && (
-              <tr>
-                <td colSpan={6} className="px-3 py-6 text-center text-slate-500">
-                  No emails yet.
-                </td>
-              </tr>
-            )}
-          </tbody>
-        </table>
-      </div>
+      {emails.data && (
+        <DataTable
+          columns={columns}
+          data={emails.data}
+          emptyMessage="No emails yet."
+          initialSorting={[{ id: "id", desc: true }]}
+        />
+      )}
     </div>
   );
 }

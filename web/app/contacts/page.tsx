@@ -1,24 +1,90 @@
 "use client";
 
-import { useQuery } from "@tanstack/react-query";
-import { useState } from "react";
-import { api } from "@/lib/api";
+import { ColumnDef } from "@tanstack/react-table";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { useMemo, useState } from "react";
+import { api, Contact } from "@/lib/api";
 import { Badge, statusColor } from "@/components/ui/badge";
+import { DataTable } from "@/components/ui/data-table";
+
+const PAGE_SIZE = 100;
 
 export default function ContactsPage() {
   const [status, setStatus] = useState("");
   const [validOnly, setValidOnly] = useState(false);
   const [company, setCompany] = useState("");
+  const [page, setPage] = useState(0);
 
   const { data, isLoading, error } = useQuery({
-    queryKey: ["contacts", status, validOnly, company],
+    queryKey: ["contacts", status, validOnly, company, page],
     queryFn: () =>
       api.contacts({
         status: status || undefined,
         valid: validOnly ? true : undefined,
         company: company || undefined,
+        limit: PAGE_SIZE,
+        offset: page * PAGE_SIZE,
       }),
+    placeholderData: keepPreviousData,
   });
+
+  const columns = useMemo<ColumnDef<Contact, unknown>[]>(
+    () => [
+      {
+        accessorKey: "name",
+        header: "Name",
+        cell: ({ row }) => row.original.name || "–",
+      },
+      {
+        accessorKey: "email",
+        header: "Email",
+        cell: ({ row }) => (
+          <span className="font-mono text-xs">{row.original.email}</span>
+        ),
+      },
+      {
+        accessorKey: "company_name",
+        header: "Company",
+        cell: ({ row }) => row.original.company_name || "–",
+      },
+      {
+        accessorKey: "role_title",
+        header: "Role",
+        cell: ({ row }) => row.original.role_title || "–",
+      },
+      {
+        accessorKey: "email_valid",
+        header: "Valid",
+        cell: ({ row }) => (
+          <Badge color={row.original.email_valid ? "green" : "red"}>
+            {row.original.email_valid ? "yes" : "no"}
+          </Badge>
+        ),
+      },
+      {
+        accessorKey: "mx_ok",
+        header: "MX",
+        cell: ({ row }) => (
+          <Badge color={row.original.mx_ok ? "green" : "amber"}>
+            {row.original.mx_ok ? "ok" : "fail"}
+          </Badge>
+        ),
+      },
+      {
+        accessorKey: "assigned_account",
+        header: "Account",
+        cell: ({ row }) => row.original.assigned_account || "–",
+      },
+      {
+        accessorKey: "status",
+        header: "Status",
+        cell: ({ row }) => (
+          <Badge color={statusColor(row.original.status)}>{row.original.status}</Badge>
+        ),
+      },
+    ],
+    [],
+  );
 
   return (
     <div className="space-y-4">
@@ -29,7 +95,10 @@ export default function ContactsPage() {
             <span className="text-xs text-slate-500">Status</span>
             <select
               value={status}
-              onChange={(e) => setStatus(e.target.value)}
+              onChange={(e) => {
+                setStatus(e.target.value);
+                setPage(0);
+              }}
               className="rounded-md border border-slate-300 px-2 py-1"
             >
               <option value="">all</option>
@@ -45,13 +114,23 @@ export default function ContactsPage() {
             <span className="text-xs text-slate-500">Company</span>
             <input
               value={company}
-              onChange={(e) => setCompany(e.target.value)}
+              onChange={(e) => {
+                setCompany(e.target.value);
+                setPage(0);
+              }}
               placeholder="filter…"
               className="rounded-md border border-slate-300 px-2 py-1"
             />
           </label>
           <label className="flex items-center gap-2 pb-1">
-            <input type="checkbox" checked={validOnly} onChange={(e) => setValidOnly(e.target.checked)} />
+            <input
+              type="checkbox"
+              checked={validOnly}
+              onChange={(e) => {
+                setValidOnly(e.target.checked);
+                setPage(0);
+              }}
+            />
             <span className="text-sm">Valid only</span>
           </label>
         </div>
@@ -61,47 +140,31 @@ export default function ContactsPage() {
       {error && <p className="text-sm text-red-600">{(error as Error).message}</p>}
 
       {data && (
-        <div className="overflow-hidden rounded-lg border border-slate-200 bg-white">
-          <table className="w-full text-sm">
-            <thead className="bg-slate-50 text-left text-xs uppercase text-slate-500">
-              <tr>
-                <th className="px-3 py-2">Name</th>
-                <th className="px-3 py-2">Email</th>
-                <th className="px-3 py-2">Company</th>
-                <th className="px-3 py-2">Valid</th>
-                <th className="px-3 py-2">MX</th>
-                <th className="px-3 py-2">Account</th>
-                <th className="px-3 py-2">Status</th>
-              </tr>
-            </thead>
-            <tbody>
-              {data.map((c) => (
-                <tr key={c.id} className="border-t border-slate-100">
-                  <td className="px-3 py-2">{c.name || "–"}</td>
-                  <td className="px-3 py-2">{c.email}</td>
-                  <td className="px-3 py-2">{c.company_name || "–"}</td>
-                  <td className="px-3 py-2">
-                    <Badge color={c.email_valid ? "green" : "red"}>{c.email_valid ? "yes" : "no"}</Badge>
-                  </td>
-                  <td className="px-3 py-2">
-                    <Badge color={c.mx_ok ? "green" : "amber"}>{c.mx_ok ? "ok" : "fail"}</Badge>
-                  </td>
-                  <td className="px-3 py-2">{c.assigned_account || "–"}</td>
-                  <td className="px-3 py-2">
-                    <Badge color={statusColor(c.status)}>{c.status}</Badge>
-                  </td>
-                </tr>
-              ))}
-              {data.length === 0 && (
-                <tr>
-                  <td colSpan={7} className="px-3 py-6 text-center text-slate-500">
-                    No contacts. Import an HR sheet from the backend to populate.
-                  </td>
-                </tr>
-              )}
-            </tbody>
-          </table>
-        </div>
+        <>
+          <DataTable
+            columns={columns}
+            data={data}
+            emptyMessage="No contacts. Import an HR sheet from the backend to populate."
+          />
+          <div className="flex justify-end gap-2 text-sm">
+            <button
+              type="button"
+              onClick={() => setPage((p) => Math.max(0, p - 1))}
+              disabled={page === 0}
+              className="rounded-md border border-slate-300 px-3 py-1 disabled:opacity-40"
+            >
+              Previous
+            </button>
+            <button
+              type="button"
+              onClick={() => setPage((p) => p + 1)}
+              disabled={data.length < PAGE_SIZE}
+              className="rounded-md border border-slate-300 px-3 py-1 disabled:opacity-40"
+            >
+              Next
+            </button>
+          </div>
+        </>
       )}
     </div>
   );

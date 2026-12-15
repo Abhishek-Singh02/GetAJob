@@ -1,10 +1,12 @@
 "use client";
 
+import { ColumnDef } from "@tanstack/react-table";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { api, Job } from "@/lib/api";
 import { Badge, statusColor } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { DataTable } from "@/components/ui/data-table";
 
 const STATUSES = ["", "new", "scored", "shortlisted", "applied", "ignored"];
 
@@ -30,6 +32,75 @@ export default function JobsPage() {
     mutationFn: ({ id, patch }: { id: number; patch: Partial<Job> }) => api.updateJob(id, patch),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["jobs"] }),
   });
+
+  const columns = useMemo<ColumnDef<Job, unknown>[]>(
+    () => [
+      {
+        accessorKey: "score",
+        header: "Score",
+        cell: ({ row }) => (
+          <span className="font-mono">{row.original.score ?? "–"}</span>
+        ),
+      },
+      {
+        accessorKey: "title",
+        header: "Title",
+        cell: ({ row }) => (
+          <button className="text-left hover:underline" onClick={() => setSelected(row.original)}>
+            {row.original.title || "(untitled)"}
+          </button>
+        ),
+      },
+      {
+        accessorKey: "company_name",
+        header: "Company",
+        cell: ({ row }) => row.original.company_name || "–",
+      },
+      {
+        accessorKey: "location",
+        header: "Location",
+        cell: ({ row }) => row.original.location || "–",
+      },
+      {
+        accessorKey: "source",
+        header: "Source",
+        cell: ({ row }) => row.original.source || "–",
+      },
+      {
+        accessorKey: "status",
+        header: "Status",
+        cell: ({ row }) => (
+          <Badge color={statusColor(row.original.status)}>{row.original.status}</Badge>
+        ),
+      },
+      {
+        id: "actions",
+        header: "Actions",
+        enableSorting: false,
+        cell: ({ row }) => (
+          <div className="flex gap-1">
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={update.isPending}
+              onClick={() => update.mutate({ id: row.original.id, patch: { status: "shortlisted" } })}
+            >
+              Shortlist
+            </Button>
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={update.isPending}
+              onClick={() => update.mutate({ id: row.original.id, patch: { status: "ignored" } })}
+            >
+              Ignore
+            </Button>
+          </div>
+        ),
+      },
+    ],
+    [update],
+  );
 
   return (
     <div className="space-y-4">
@@ -75,64 +146,12 @@ export default function JobsPage() {
       {error && <p className="text-sm text-red-600">{(error as Error).message}</p>}
 
       {data && (
-        <div className="overflow-hidden rounded-lg border border-slate-200 bg-white">
-          <table className="w-full text-sm">
-            <thead className="bg-slate-50 text-left text-xs uppercase text-slate-500">
-              <tr>
-                <th className="px-3 py-2">Score</th>
-                <th className="px-3 py-2">Title</th>
-                <th className="px-3 py-2">Company</th>
-                <th className="px-3 py-2">Source</th>
-                <th className="px-3 py-2">Status</th>
-                <th className="px-3 py-2">Actions</th>
-              </tr>
-            </thead>
-            <tbody>
-              {data.map((job) => (
-                <tr key={job.id} className="border-t border-slate-100 hover:bg-slate-50">
-                  <td className="px-3 py-2 font-mono">{job.score ?? "–"}</td>
-                  <td className="px-3 py-2">
-                    <button className="text-left hover:underline" onClick={() => setSelected(job)}>
-                      {job.title || "(untitled)"}
-                    </button>
-                  </td>
-                  <td className="px-3 py-2">{job.company_name || "–"}</td>
-                  <td className="px-3 py-2">{job.source || "–"}</td>
-                  <td className="px-3 py-2">
-                    <Badge color={statusColor(job.status)}>{job.status}</Badge>
-                  </td>
-                  <td className="px-3 py-2">
-                    <div className="flex gap-1">
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        disabled={update.isPending}
-                        onClick={() => update.mutate({ id: job.id, patch: { status: "shortlisted" } })}
-                      >
-                        Shortlist
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        disabled={update.isPending}
-                        onClick={() => update.mutate({ id: job.id, patch: { status: "ignored" } })}
-                      >
-                        Ignore
-                      </Button>
-                    </div>
-                  </td>
-                </tr>
-              ))}
-              {data.length === 0 && (
-                <tr>
-                  <td colSpan={6} className="px-3 py-6 text-center text-slate-500">
-                    No jobs match these filters.
-                  </td>
-                </tr>
-              )}
-            </tbody>
-          </table>
-        </div>
+        <DataTable
+          columns={columns}
+          data={data}
+          emptyMessage="No jobs match these filters."
+          initialSorting={[{ id: "score", desc: true }]}
+        />
       )}
 
       {selected && (

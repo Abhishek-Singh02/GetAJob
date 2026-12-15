@@ -45,6 +45,39 @@ export type Contact = {
   status: string;
 };
 
+export type Company = {
+  id: number;
+  name: string | null;
+  normalized_name: string | null;
+  domain: string | null;
+  notes: string | null;
+  contact_count: number;
+  valid_contact_count: number;
+  queued_count: number;
+  sent_count: number;
+  replied_count: number;
+  bounced_count: number;
+  new_contact_count: number;
+  contacted_today: number;
+  emails_today: number;
+  last_contacted_at: string | null;
+  job_count: number;
+  shortlisted_jobs: number;
+};
+
+export type CompanyList = { total: number; items: Company[] };
+
+export type CompanySummary = {
+  companies_total: number;
+  contacts_total: number;
+  valid_contacts: number;
+  new_contacts: number;
+  companies_touched: number;
+  companies_today: number;
+  emails_today: number;
+  sent_today: number;
+};
+
 export type Template = {
   id: number;
   name: string;
@@ -130,6 +163,16 @@ export const api = {
     const q = qs.toString();
     return request<Contact[]>(`/contacts${q ? `?${q}` : ""}`);
   },
+
+  companies: (params?: Record<string, string | number | undefined>) => {
+    const qs = new URLSearchParams();
+    Object.entries(params || {}).forEach(([k, v]) => {
+      if (v !== undefined && v !== "") qs.set(k, String(v));
+    });
+    const q = qs.toString();
+    return request<CompanyList>(`/companies${q ? `?${q}` : ""}`);
+  },
+  companySummary: () => request<CompanySummary>("/companies/summary"),
 
   templates: () => request<Template[]>("/templates"),
   templateVariables: () => request<string[]>("/templates/variables"),
