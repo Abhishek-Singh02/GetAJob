@@ -1,0 +1,237 @@
+import json
+from pypdf import PdfReader
+from backend.app.db import SessionLocal
+from backend.app.models import Job, JobStatus, Document
+from backend.app.schemas import ScoreOutput, ProfileJSON
+from backend.app.services.llm import get_instructor_client
+from backend.app.services.templates import clean_keywords
+from backend.app.config import settings, config_yaml
+
+
+def extract_profile_from_pdf(pdf_path: str) -> ProfileJSON:
+    reader = PdfReader(pdf_path)
+    text = ""
+    for page in reader.pages:
+        text += page.extract_text() or ""
+
+    client = get_instructor_client()
+    profile = client.chat.completions.create(
+        model=settings.LLM_MODEL_FAST,
+        response_model=ProfileJSON,
+        messages=[
+            {
+                "role": "user",
+                "content": (
+                    "Extract a structured resume profile from this text. "
+                    "Return skills, target titles, years of experience, domains, "
+                    "and the role families this candidate fits.\n\n" + text
+                ),
+            }
+        ],
+    )
+    return profile
+
+
+def prefilter_job(job: Job, profiles: dict) -> tuple[int, list[str]]:
+    text = f"{job.title or ''} {job.description or ''}".lower()
+    hits = 0
+    matched: list[str] = []
+    for profile in profiles.values():
+        if not profile:
+            continue
+        for skill in profile.get("skills", []):
+            if skill.lower() in text:
+                hits += 1
+                matched.append(skill)
+    return hits, matched
+
+
+def score_job(job: Job, profiles: dict) -> ScoreOutput:
+    client = get_instructor_client()
+    choices = sorted(_resume_choices(profiles))
+    prompt = (
+        "Score this job for fit based on the resume profile(s).\n"
+        f"Job: {job.title} - {job.company_name}\n"
+        f"Description: {(job.description or '')[:2000]}\n"
+        f"Profiles: {json.dumps(profiles)}\n"
+        f"resume_choice must be exactly one of {choices} - pick the resume that "
+        "fits the role best. Use 'A' for frontend-heavy roles and 'B' for "
+        "fullstack roles unless the job description clearly says otherwise.\n"
+        "matched_keywords must contain only short concrete technology or skill "
+        "names (for example React, TypeScript, NestJS, PostgreSQL, Docker). "
+        "Never include sentences, years of experience, titles or phrases longer "
+        "than three words. Return at most 8 keywords."
+    )
+    return client.chat.completions.create(
+        model=settings.LLM_MODEL_FAST,
+        response_model=ScoreOutput,
+        messages=[{"role": "user", "content": prompt}],
+    )
+
+
+def _resume_choices(profiles: dict) -> set[str]:
+    """Map document labels (resume_a / resume_b) to the A/B choices."""
+    choices = set()
+    for label in profiles:
+        low = label.lower()
+        if "a" in low.rsplit("_", 1)[-1]:
+            choices.add("A")
+        elif "b" in low.rsplit("_", 1)[-1]:
+            choices.add("B")
+    return choices or {"A"}
+
+
+def location_matches(job: Job, config: dict | None = None) -> bool:
+    """True when the job is in a target location (Pune) or explicitly remote."""
+    cfg = config or config_yaml
+    matching = cfg.get("matching") or {}
+    targets = [t.lower() for t in (matching.get("target_locations") or [])]
+    if not targets:
+        return True
+    if job.is_remote:
+        return True
+    location = (job.location or "").lower().strip()
+    if not location:
+        return False
+    if any(t in location for t in targets):
+        return True
+    # Broader administrative regions that contain the target city.
+    regions = [r.lower() for r in (matching.get("target_location_regions") or [])]
+    return any(r in location for r in regions)
+
+
+def role_matches(job: Job, config: dict | None = None) -> bool:
+    """True when the title maps to one of the target role families."""
+    cfg = config or config_yaml
+    families = (cfg.get("matching") or {}).get("target_role_keywords") or {}
+    if not families:
+        return True
+    title = (job.title or "").lower()
+    if not title:
+        return False
+    return any(
+        any(kw in title for kw in kws) for kws in families.values() if kws
+    )
+
+
+def salary_matches(job: Job, config: dict | None = None) -> bool:
+    """Salary gate: reject when the posted range cannot reach the target band."""
+    cfg = config or config_yaml
+    matching = cfg.get("matching") or {}
+    max_lpa = matching.get("max_ctc_lpa")
+    if not max_lpa or not job.salary_max:
+        return True
+    posted_lpa = float(job.salary_max) / 100000.0
+    return posted_lpa >= float(matching.get("min_ctc_lpa", 0) or 0) * 0.75
+
+
+def process_job(job_id: int) -> None:
+    db = SessionLocal()
+    try:
+        job = db.get(Job, job_id)
+        if not job or job.score is not None:
+            return
+
+        docs = db.query(Document).all()
+        profiles = {d.label: d.profile_json for d in docs if d.profile_json}
+
+        matching_cfg = config_yaml.get("matching", {})
+
+        if not location_matches(job):
+            job.status = JobStatus.IGNORED
+            job.score_reason = f"Location '{job.location}' is outside the target locations"
+            db.commit()
+            return
+
+        if not role_matches(job):
+            job.status = JobStatus.IGNORED
+            job.score_reason = f"Title '{job.title}' is outside the target role families"
+            db.commit()
+            return
+
+        if not salary_matches(job):
+            job.status = JobStatus.IGNORED
+            job.score_reason = f"Salary ceiling {job.salary_max} is below the target band"
+            db.commit()
+            return
+
+        hits, _matched = prefilter_job(job, profiles)
+        if hits < matching_cfg.get("prefilter_min_keyword_hits", 2):
+            job.status = JobStatus.IGNORED
+            db.commit()
+            return
+
+        if not profiles:
+            job.status = JobStatus.IGNORED
+            db.commit()
+            return
+
+        profile_json = {k: v for k, v in profiles.items() if k.startswith("resume")}
+        if not profile_json:
+            profile_json = profiles
+        score_data = score_job(job, profile_json)
+
+        job.score = score_data.score
+        job.score_reason = score_data.reason
+        job.matched_keywords = clean_keywords(score_data.matched_keywords)
+        job.role_family = score_data.role_family.value
+        job.resume_choice = score_data.resume_choice
+
+        if job.score >= matching_cfg.get("min_score_to_queue", 70):
+            job.status = JobStatus.SHORTLISTED
+        else:
+            job.status = JobStatus.SCORED
+
+        db.commit()
+    finally:
+        db.close()
+
+
+def build_resume_profiles(db: Session, force: bool = False) -> dict[str, str]:
+    """
+    Extract a structured profile for every resume document and store it on the
+    Document row. Returns {label: outcome}.
+    """
+    outcomes: dict[str, str] = {}
+    for doc in db.query(Document).all():
+        if not doc.path or not doc.label.startswith("resume"):
+            continue
+        if doc.profile_json and not force:
+            outcomes[doc.label] = "cached"
+            continue
+        try:
+            profile = extract_profile_from_pdf(doc.path)
+        except Exception as e:  # noqa: BLE001
+            outcomes[doc.label] = f"error: {type(e).__name__}: {e}"
+            continue
+        doc.profile_json = profile.model_dump()
+        outcomes[doc.label] = "ok"
+    db.commit()
+    return outcomes
+
+
+def score_pending_jobs(db: Session, limit: int = 20) -> dict:
+    """Score jobs that have not been scored yet."""
+    ids = [
+        row.id
+        for row in db.query(Job.id)
+        .filter(Job.score.is_(None), Job.status.in_([JobStatus.NEW, JobStatus.SCORED]))
+        .order_by(Job.id.asc())
+        .limit(limit)
+        .all()
+    ]
+    scored = 0
+    ignored = 0
+    errors = 0
+    for job_id in ids:
+        try:
+            process_job(job_id)
+        except Exception:  # noqa: BLE001
+            errors += 1
+            continue
+        check = db.get(Job, job_id)
+        if check and check.score is not None:
+            scored += 1
+        else:
+            ignored += 1
+    return {"considered": len(ids), "scored": scored, "ignored": ignored, "errors": errors}
