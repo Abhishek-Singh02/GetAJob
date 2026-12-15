@@ -37,14 +37,44 @@ make test         # pytest backend/tests
 make lint         # python compileall + tsc --noEmit
 ```
 
+## Daily loop
+1. Open http://localhost:3000/today.
+2. Check the account cards; resume a paused account on `/accounts` if needed.
+3. **Build queue** -> read the preview -> **Skip** anything unwanted.
+4. **Start today's run**. The sender sends one email every 2-5 min inside the
+   `sending.window` (default 10:00-17:30 IST, Mon-Fri).
+5. **Stop** halts after the current message.
+6. Review `/companies` (who was contacted today) and `/log` (status, errors).
+
+Re-running "Build queue" on the same day is safe: companies already emailed
+today are skipped.
+
 ## Common tasks
 - Import HR sheet (API): `POST /import/contacts` (multipart `file` +
-  `column_mapping_json`, e.g. `{"company":"Company","name":"Name","email":"Email","role":"Title"}`).
-  Or call `importer.import_hr_sheet(path, mapping)` directly.
+  `column_mapping_json`, e.g.
+  `{"company":"Company","name":"Name","email":"Email","role":"Title","domain":"Domain"}`).
+  `company` and `email` are required. Re-importing the same sheet is safe -
+  existing emails are skipped. Or call `importer.import_hr_sheet(path, mapping)`.
 - Scrape now: `POST /scrape/run`.
+- Extract resume profiles: `POST /jobs/profiles/build` (once per resume).
+- Score pending jobs: `POST /jobs/score`.
 - Build today's queue: `POST /queue/build` (dashboard `/today`).
 - Start/stop a run: `POST /runs/start`, `POST /runs/stop`.
 - Poll inbox / follow-ups: `POST /tracker/poll`, `POST /tracker/followups`.
+- Company list / summary: `GET /companies`, `GET /companies/summary`.
+
+## Sheet campaign (account B)
+`config.yaml -> queue.sheet_campaign`:
+```yaml
+sheet_campaign:
+  enabled: true
+  companies_per_day: 10
+  contacts_per_company_per_day: 1
+```
+When enabled, each day's queue targets only `companies_per_day` companies that
+have not been contacted today, prioritising companies never contacted before,
+with at most `contacts_per_company_per_day` contact(s) per company. Off by
+default.
 
 ## Safety
 - Keep `DRY_RUN=true` until the Phase 5 real-send gate passes. DRY_RUN writes
