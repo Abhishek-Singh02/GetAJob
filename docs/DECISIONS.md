@@ -129,3 +129,40 @@
   jobs". Scoring is part of the job-hunting loop and having it on one page
   removes the two-step curl dance from the README while keeping the same API
   endpoints (`POST /jobs/profiles/build`, `POST /jobs/score`).
+
+- [2026-12-16] One shared `httpx` client for the whole process
+  (`services/http_client.py`) instead of a client per request. Measured on the
+  live boards: 9 Greenhouse boards took 4.14s with a new client per fetch and
+  3.17s with the shared client; `ats-scrapers` concurrent fetching did the same
+  work in 1.45s. Keeping the connection pool alive is what removes the
+  handshake cost.
+- [2026-12-16] HTTP pacing is per host, not a global delay. The old global
+  `scraping.request_delay_seconds: 1` serialised every board and cost ~30s of
+  a 55s run; `boards-api.greenhouse.io` is a shared host, so it still gets
+  `per_host_delay_seconds: 0.2` while other hosts run in parallel.
+- [2026-12-16] Conditional GETs (ETag / Last-Modified) are used with the
+  validators persisted in `ScrapeSource.etag`. The body cache lives in memory,
+  so a restart would otherwise receive a 304 with nothing to parse; a 304
+  without a cached body now triggers one unconditional re-fetch.
+- [2026-12-16] The app patches its own schema drift (`db.ensure_schema`) and
+  the migration `c3d8f2a19b74` is idempotent. A live run failed with
+  `no such column: scrape_sources.ats_type` because the model had the column
+  and the database did not; the column is now added on the spot at startup and
+  before every run, so a forgotten `make migrate` cannot lose a run.
+- [2026-12-16] The portal phase and the company-source phase fail
+  independently. A phase that raises is recorded in the run's `detail.errors`
+  and the run still completes, because one broken board must not discard the
+  jobs the other phase already inserted.
+- [2026-12-16] `ats-scrapers` is the backend for the long tail of ATS
+  platforms and for the company directory, while the native readers stay first
+  for the providers they cover well. The native readers are faster, understand
+  the payload fully and support conditional requests; `ats-scrapers` covers
+  Workday pagination and the 90+ other boards we do not write by hand.
+- [2026-12-16] The ats-scrapers company directory (~20 MB CSV) is downloaded
+  once to `data/cache/` and reused for `directory_ttl_hours`, instead of on
+  every discovery call.
+- [2026-12-16] One JobSpy call per profile. JobSpy scrapes the sites
+  concurrently by itself and records per-site failures without raising, so a
+  serial loop over sites only added sleeps. A site that comes back empty is
+  retried on its own, which turns a silent failure into a recorded error.
+

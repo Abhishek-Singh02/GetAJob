@@ -57,6 +57,45 @@
 - `web/app/dashboard/page.tsx` — "Scrape new jobs" quick action.
 - `web/app/settings/page.tsx` — `scraping` added to the editable sections.
 
+## Phase 9b: Scraper performance and reliability
+
+### What was built
+- `backend/app/services/http_client.py` — one shared httpx client for the whole
+  process.
+  - per-host pacing (`per_host_delay_seconds`) instead of a global delay
+  - retries with exponential backoff on transient statuses
+  - in-memory body cache plus conditional GETs (ETag / Last-Modified)
+  - `capture()` records the validators seen while a source is fetched
+  - `seed_validators()` re-uses validators persisted by an earlier run
+  - a 304 without a cached body triggers one unconditional re-fetch
+  - `timeout=None` maps to httpx's client default instead of disabling timeouts
+- `backend/app/services/ats_backends.py` — `ats-scrapers` adapter.
+  - `resolve(url)` maps a careers URL to `(ats_type, slug)`
+  - `fetch(ats_type, slug)` returns plain dicts, so it does not depend on
+    `job_sources`
+  - `find_company(name)` reads the company directory, cached on disk in
+    `data/cache/` for `directory_ttl_hours`
+- `backend/app/services/job_sources.py` — fetch order is native reader, then
+  `ats-scrapers`, then the generic career page. Workday reads through
+  `ats-scrapers` first because the native endpoint returns 20 postings with no
+  pagination.
+- `backend/app/db.py` — `schema_drift()` lists the columns the models expect
+  but the database lacks; `ensure_schema()` adds them with `ALTER TABLE`. Called
+  from the FastAPI lifespan and before every run.
+- `backend/app/services/scraper.py` — ETag capture/seed/persist per source,
+  phase isolation between the portals and the company-sources phase, and a
+  `found` count that reflects jobs seen rather than jobs inserted.
+- `backend/alembic/versions/c3d8f2a19b74_add_scrape_source_ats_columns.py` —
+  idempotent, adds `ScrapeSource.ats_type`, `ats_slug` and `etag`.
+- `backend/tests/test_http_client.py` — timeout default, 304 handling,
+  validator persistence and capture.
+
+### Acceptance
+- [x] A live run against 5 boards completes in ~1.5s with 5 sources ok.
+- [x] Validators are stored per source and sent on the next request.
+- [x] A stale database no longer aborts a run (`no such column` fixed).
+- [x] A broken phase is recorded and the run still completes.
+
 ## Files touched
 - `backend/app/services/{job_sources,scraper,overview}.py`
 - `backend/app/api/scrape.py`, `backend/app/models.py`
@@ -68,7 +107,7 @@
 
 ## How to verify
 ```bash
-make test         # 78 passed
+make test         # 90 passed
 make lint
 cd web && npx next build
 ```
@@ -92,7 +131,6 @@ run history table fill in.
 - [x] Only one scrape runs at a time (`409` on a concurrent request).
 - [x] Discovery registers new boards without duplicating existing ones.
 - [x] 13 new tests in `backend/tests/test_scrape_sources.py`.
-
 ## Deliberately not done
 - Playwright / Crawl4AI for JavaScript-rendered career pages. The generic
   JSON-LD fallback covers the common case; a browser is an optional upgrade.

@@ -23,7 +23,7 @@ scraping:
     max_per_run: 40
     # Max companies probed when refreshing sources.
     discovery_limit: 25
-  # ATS providers we know how to read.
+  # ATS providers we know how to read natively.
   ats_providers:
     - greenhouse
     - lever
@@ -45,8 +45,22 @@ scraping:
     - /open-positions
     - /vacancies
   # Politeness knobs.
-  request_delay_seconds: 1
   timeout_seconds: 12
+  # How many company sources are fetched at the same time.
+  source_concurrency: 8
+  # Shared HTTP client: one connection pool, per-host pacing, retries and
+  # conditional GETs (ETag / Last-Modified).
+  http:
+    timeout_seconds: 12
+    per_host_delay_seconds: 0.2
+    max_retries: 2
+    backoff_seconds: 0.5
+  # ats-scrapers backend for the long tail of ATS platforms. The company
+  # directory tells us which board a company publishes on.
+  ats_backend:
+    enabled: true
+    directory_enabled: true
+    directory_ttl_hours: 24
 
 matching:
   prefilter_min_keyword_hits: 2

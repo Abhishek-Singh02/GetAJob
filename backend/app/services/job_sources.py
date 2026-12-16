@@ -21,15 +21,33 @@ import re
 from dataclasses import dataclass, field
 from typing import Any, Iterable
 
-import httpx
 from bs4 import BeautifulSoup
+
+from backend.app.services import ats_backends
+from backend.app.services.http_client import (
+    USER_AGENT,
+    FetchError,
+    NotModified,
+    get_client,
+)
 
 logger = logging.getLogger(__name__)
 
-USER_AGENT = (
-    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
-    "(KHTML, like Gecko) Chrome/122.0 Safari/537.36"
-)
+__all__ = [
+    "ATS_PATTERNS",
+    "ATS_HOST_HINTS",
+    "FetchError",
+    "NotModified",
+    "ScrapedJob",
+    "board_root_url",
+    "career_page_candidates",
+    "detect_provider",
+    "discover_sources",
+    "fetch_career_page",
+    "fetch_jobs",
+    "normalise_slug",
+    "provider_url",
+]
 
 # Where to look for a company's jobs, per ATS. The placeholder {slug} is the
 # ATS board token (usually the company name or its Greenhouse/Lever token).
@@ -95,10 +113,6 @@ _GENERIC_TITLES = {
 }
 
 
-class FetchError(RuntimeError):
-    """Raised when a board cannot be fetched (bad URL, HTTP error, timeout)."""
-
-
 @dataclass
 class ScrapedJob:
     """A normalised job posting from any source."""
@@ -112,6 +126,10 @@ class ScrapedJob:
     date_posted: str | None = None
     is_remote: bool = False
     provider: str = ""
+    salary_min: float | None = None
+    salary_max: float | None = None
+    salary_currency: str = ""
+    salary_period: str = ""
     extra: dict[str, Any] = field(default_factory=dict)
 
     def as_row(self) -> dict[str, Any]:
@@ -124,6 +142,10 @@ class ScrapedJob:
             "description": self.description,
             "date_posted": self.date_posted,
             "is_remote": self.is_remote,
+            "salary_min": self.salary_min,
+            "salary_max": self.salary_max,
+            "salary_currency": self.salary_currency,
+            "salary_period": self.salary_period,
         }
 
 
@@ -241,28 +263,28 @@ def discover_sources(domain: str, company: str, timeout: float = 10.0) -> list[d
 
     # 1. Probe the company's own pages for ATS links.
     try:
-        with httpx.Client(
-            timeout=timeout,
-            follow_redirects=True,
-            headers={"User-Agent": USER_AGENT},
-        ) as client:
-            for candidate in career_page_candidates(domain)[:2]:
-                try:
-                    resp = client.get(candidate)
-                except Exception:  # noqa: BLE001
-                    continue
-                if resp.status_code != 200:
-                    continue
-                results.extend(_sources_from_html(resp.text, company, domain))
-                if results:
-                    break
+        for candidate in career_page_candidates(domain)[:2]:
+            try:
+                resp = get_client().get_sync(candidate, timeout=timeout)
+            except Exception:  # noqa: BLE001
+                continue
+            if resp.status_code != 200:
+                continue
+            results.extend(_sources_from_html(resp.text, company, domain))
+            if results:
+                break
     except Exception as e:  # noqa: BLE001
         logger.debug("Career page discovery failed for %s: %s", domain, e)
 
     if results:
         return _dedupe_sources(results)
 
-    # 2. Fall back to guessing the well-known ATS board URLs, but only keep
+    # 2. The ats-scrapers company directory knows which board a company uses.
+    directory = _directory_sources(company, slug)
+    if directory:
+        return _dedupe_sources(directory)
+
+    # 3. Fall back to guessing the well-known ATS board URLs, but only keep
     #    the ones that answer with a real board. A guess that 404s (or
     #    redirects to an empty board) is noise, not a source.
     guessed: list[dict[str, str]] = []
@@ -283,15 +305,35 @@ def discover_sources(domain: str, company: str, timeout: float = 10.0) -> list[d
     return guessed[:3]
 
 
+def _directory_sources(company: str, slug: str) -> list[dict[str, str]]:
+    """Ask the ats-scrapers directory which board a company publishes on."""
+    if not ats_backends.available():
+        return []
+    try:
+        entries = ats_backends.find_company(company or slug, limit=3)
+    except Exception as e:  # noqa: BLE001
+        logger.debug("Company directory lookup failed for %s: %s", company, e)
+        return []
+
+    found: list[dict[str, str]] = []
+    for entry in entries:
+        if not entry.url:
+            continue
+        found.append(
+            {
+                "kind": "ats",
+                "provider": entry.ats,
+                "name": f"{entry.name or company} ({entry.ats})",
+                "url": entry.url,
+            }
+        )
+    return found[:3]
+
+
 def _board_exists(url: str, provider: str, timeout: float) -> bool:
     """True when a guessed ATS board URL resolves to a real board."""
     try:
-        with httpx.Client(
-            timeout=timeout,
-            follow_redirects=True,
-            headers={"User-Agent": USER_AGENT},
-        ) as client:
-            resp = client.get(url)
+        resp = get_client().get_sync(url, timeout=timeout)
     except Exception:  # noqa: BLE001
         return False
     if resp.status_code >= 400:
@@ -956,20 +998,10 @@ def _get_json(url: str, timeout: float) -> Any:
 
 
 def _get_text(url: str, timeout: float) -> str:
-    try:
-        with httpx.Client(
-            timeout=timeout,
-            follow_redirects=True,
-            headers={"User-Agent": USER_AGENT, "Accept": "application/json, text/html"},
-        ) as client:
-            resp = client.get(url)
-            if resp.status_code != 200:
-                raise FetchError(f"HTTP {resp.status_code} for {url}")
-            return resp.text
-    except FetchError:
-        raise
-    except Exception as e:  # noqa: BLE001
-        raise FetchError(f"Fetch failed for {url}: {e}") from e
+    response = get_client().get_sync(url, timeout=timeout)
+    if not response.text:
+        raise FetchError(f"No response from {url}")
+    return response.text
 
 
 FETCHERS = {
@@ -986,19 +1018,118 @@ FETCHERS = {
     "breezy": fetch_breezy,
 }
 
+# ATS types the native readers handle; anything else goes to ats-scrapers.
+NATIVE_PROVIDERS = frozenset(FETCHERS)
 
-def fetch_jobs(url: str, provider: str | None = None) -> list[ScrapedJob]:
+# Boards where the ats-scrapers backend beats the native reader: Workday's
+# native endpoint returns 20 postings with no pagination.
+ATS_FIRST_PROVIDERS = frozenset({"workday"})
+
+
+def fetch_jobs(
+    url: str,
+    provider: str | None = None,
+    timeout: float = 12.0,
+    ats_type: str | None = None,
+    ats_slug: str | None = None,
+) -> list[ScrapedJob]:
     """
     Fetch jobs from one source URL, picking the right ATS parser.
-    Raises FetchError when the board cannot be read.
+
+    The native reader wins when we have one for the provider: it is faster,
+    understands the payload fully and supports conditional requests. When the
+    native reader fails, the ats-scrapers backend takes over for the long tail
+    of ATS platforms. Raises FetchError when the board cannot be read.
     """
     provider = provider or detect_provider(url) or "generic"
-    fetcher = FETCHERS.get(provider)
-    if fetcher:
-        try:
-            return fetcher(url)
-        except FetchError:
-            raise
-        except Exception as e:  # noqa: BLE001
-            raise FetchError(f"Fetcher {provider} failed for {url}: {e}") from e
-    return fetch_career_page(url)
+
+    try:
+        if provider in ATS_FIRST_PROVIDERS:
+            resolved = (
+                (ats_type, ats_slug)
+                if ats_type and ats_slug
+                else (ats_backends.resolve(url) if ats_backends.available() else None)
+            )
+            if resolved:
+                jobs = _fetch_with_backend(resolved[0], resolved[1], timeout)
+                if jobs is not None:
+                    return jobs
+
+        fetcher = FETCHERS.get(provider)
+        native_error: FetchError | None = None
+        if fetcher:
+            try:
+                jobs = fetcher(url, timeout=timeout)
+                if jobs:
+                    return jobs
+                logger.debug("Native %s reader returned nothing for %s", provider, url)
+            except NotModified:
+                return []
+            except FetchError as e:
+                native_error = e
+            except Exception as e:  # noqa: BLE001
+                native_error = FetchError(f"Fetcher {provider} failed for {url}: {e}")
+
+        if ats_type and ats_slug:
+            jobs = _fetch_with_backend(ats_type, ats_slug, timeout)
+            if jobs is not None:
+                return jobs
+        else:
+            resolved = ats_backends.resolve(url) if ats_backends.available() else None
+            if resolved:
+                jobs = _fetch_with_backend(resolved[0], resolved[1], timeout)
+                if jobs is not None:
+                    return jobs
+
+        if native_error is not None:
+            raise native_error
+        return fetch_career_page(url, timeout=timeout)
+    except NotModified:
+        return []
+
+
+def _fetch_with_backend(
+    ats_type: str,
+    ats_slug: str,
+    timeout: float,
+) -> list[ScrapedJob] | None:
+    """Read a board through ats-scrapers; None when it cannot handle the board."""
+    if not ats_backends.available():
+        return None
+
+    try:
+        rows = ats_backends.fetch(ats_type, ats_slug, timeout=max(timeout, 30.0))
+    except Exception as e:  # noqa: BLE001
+        logger.debug("ats-scrapers could not read %s (%s): %s", ats_slug, ats_type, e)
+        return None
+
+    jobs: list[ScrapedJob] = []
+    for row in rows:
+        url_value = str(row.get("url") or "")
+        if not url_value:
+            continue
+        location = _clean_text(row.get("location"))
+        description = _html_to_text(row.get("description"))
+        period = str(row.get("salary_period") or "").lower()
+        jobs.append(
+            ScrapedJob(
+                title=_clean_text(row.get("title")),
+                company=_clean_text(row.get("company")) or ats_slug,
+                url=url_value,
+                location=location,
+                description=description,
+                source=ats_type,
+                provider=ats_type,
+                is_remote=bool(row.get("is_remote")) or _is_remote(location, description),
+                date_posted=row.get("date_posted"),
+                salary_min=row.get("salary_min"),
+                salary_max=row.get("salary_max"),
+                salary_currency=str(row.get("salary_currency") or ""),
+                salary_period=period,
+                extra={
+                    "ats_type": ats_type,
+                    "ats_slug": ats_slug,
+                },
+            )
+        )
+    return jobs

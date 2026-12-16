@@ -84,5 +84,13 @@ Status legend: [ ] todo · [~] in progress · [x] done · [!] blocked
 - [x] Tests: `backend/tests/test_scrape_sources.py` (13 tests) - 2026-12-16
 - [x] Live verification: Greenhouse boards for Razorpay (24) and Figma (153) inserted 173 jobs with `scrape_source_id` set - 2026-12-16
 - [x] Docs synced: README, RUNBOOK, PROGRESS, DECISIONS, phase-8/phase-9 notes - 2026-12-16
+- [x] Shared HTTP client (`http_client.py`): one connection pool, per-host pacing, retries, body cache, conditional GETs (ETag / Last-Modified) - 2026-12-16
+- [x] Validators captured per source and persisted in `ScrapeSource.etag`; 304 without a cached body triggers an unconditional re-fetch - 2026-12-16
+- [x] Schema self-healing (`db.schema_drift` / `db.ensure_schema`): a stale database is patched on the spot instead of aborting a run - 2026-12-16
+- [x] Portal and company-source phases fail independently; a broken phase is recorded and the run still completes - 2026-12-16
+- [x] Single parallel JobSpy call per profile, with a per-site retry when a site comes back empty - 2026-12-16
+- [x] `ats-scrapers` backend for the long tail of ATS platforms + company directory cached in `data/cache/` - 2026-12-16
+- [x] Migration `c3d8f2a19b74` (`ScrapeSource.ats_type`, `ats_slug`, `etag`, idempotent) applied to the live DB - 2026-12-16
+- [x] Tests: `backend/tests/test_http_client.py` (6 tests) + schema-drift and phase-isolation tests - 2026-12-16
 - [ ] Playwright/Crawl4AI for JS-rendered career pages (deferred; optional)
 - [ ] Extract CTC from job descriptions into `Job.salary_min/salary_max` (salary gate still inert)

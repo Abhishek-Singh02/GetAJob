@@ -281,7 +281,8 @@ page at runtime (overrides are stored in the DB).
 - `search_profiles` / `linkedin` — what to scrape and where.
 - `scraping` — portals on/off, company-source on/off, how many boards per
   run, how many companies to probe during discovery, the ATS provider list,
-  the career paths to try, and request delay / timeout.
+  the career paths to try, the shared HTTP client settings and the
+  ats-scrapers backend.
 
 ```yaml
 scraping:
@@ -291,8 +292,17 @@ scraping:
     enabled: true
     max_per_run: 40        # boards fetched per scrape run
     discovery_limit: 25    # companies probed per "Discover new sources"
-  request_delay_seconds: 1
   timeout_seconds: 12
+  source_concurrency: 8    # boards fetched at the same time
+  http:
+    timeout_seconds: 12
+    per_host_delay_seconds: 0.2
+    max_retries: 2
+    backoff_seconds: 0.5
+  ats_backend:
+    enabled: true
+    directory_enabled: true
+    directory_ttl_hours: 24
 ```
 
 `.env` holds only secrets and the DRY_RUN switch.

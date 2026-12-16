@@ -24,7 +24,12 @@ make reset-db     # delete + recreate the DB
 Migration env: `PYTHONPATH=$(pwd) alembic -c backend/alembic.ini upgrade head`.
 
 The `scrape_sources` / `scrape_runs` migration (`b2c7d1e4f908`) is
-idempotent - it inspects the live schema first, so it is safe to re-run.
+idempotent - it inspects the live schema first, so it is safe to re-run. The
+ATS columns migration (`c3d8f2a19b74`) is idempotent too.
+
+The app also patches its own schema drift: `backend/app/db.py` compares the
+models with the live schema and adds any missing column with `ALTER TABLE`,
+so a forgotten `make migrate` cannot break a scrape run.
 
 Backup before experimenting with the live database:
 ```bash
@@ -105,6 +110,14 @@ a time - a second request while one is active returns `409`.
 Scheduling: APScheduler runs a scrape at 08:00 and 18:00, recorded with
 `trigger="scheduler"`. It honours `scraping.portals.enabled`,
 `scraping.company_sources.enabled` and `scraping.company_sources.max_per_run`.
+
+Speed and politeness live in `config.yaml -> scraping`:
+`source_concurrency` (boards fetched at the same time, default 8) and the
+`http` block (`timeout_seconds`, `per_host_delay_seconds`, `max_retries`,
+`backoff_seconds`). Boards are fetched with one shared HTTP client that
+reuses connections and asks for conditional GETs, so an unchanged board costs
+a 304 instead of a full download. The ETag / Last-Modified validators are
+stored per source in `ScrapeSource.etag`.
 
 ## Common tasks
 - Import HR sheet (API): `POST /import/contacts` (multipart `file` +

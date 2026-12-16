@@ -138,8 +138,17 @@ scraping:
     discovery_limit: 25
   ats_providers: [greenhouse, lever, ashby, smartrecruiters, workday, recruitee, personio, teamtailor, workable, jazzhr, breezy]
   career_paths: [/careers, /careers/jobs, /jobs, /join-us, /open-positions, /vacancies]
-  request_delay_seconds: 1
   timeout_seconds: 12
+  source_concurrency: 8
+  http:
+    timeout_seconds: 12
+    per_host_delay_seconds: 0.2
+    max_retries: 2
+    backoff_seconds: 0.5
+  ats_backend:
+    enabled: true
+    directory_enabled: true
+    directory_ttl_hours: 24
 matching:
   prefilter_min_keyword_hits: 2
   min_score_to_queue: 70

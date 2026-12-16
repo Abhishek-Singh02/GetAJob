@@ -1,4 +1,5 @@
 from contextlib import asynccontextmanager
+import logging
 from pathlib import Path
 
 from fastapi import FastAPI
@@ -23,6 +24,8 @@ from backend.app.api import (
 from backend.app.config import config_yaml
 from backend.app.db import SessionLocal
 from backend.app.models import Account, Document, Template
+
+logger = logging.getLogger(__name__)
 
 
 def _seed_accounts() -> None:
@@ -95,6 +98,7 @@ async def lifespan(app: FastAPI):
     _seed_accounts()
     _seed_documents()
     _seed_templates()
+    _warm_scraper()
     if os.getenv("DISABLE_SCHEDULER", "").lower() not in ("1", "true", "yes"):
         from backend.app.workers.scheduler import shutdown_scheduler, start_scheduler
 
@@ -105,6 +109,19 @@ async def lifespan(app: FastAPI):
             shutdown_scheduler()
     else:
         yield
+
+
+def _warm_scraper() -> None:
+    """Make sure the database matches the models before a scrape reads it."""
+    from backend.app.db import ensure_schema, schema_drift
+
+    ensure_schema()
+    drift = schema_drift()
+    if drift:
+        logger.error(
+            "Database schema is out of date (%s) - run `make migrate`",
+            ", ".join(drift),
+        )
 
 
 app = FastAPI(title="GetAJob API", lifespan=lifespan)

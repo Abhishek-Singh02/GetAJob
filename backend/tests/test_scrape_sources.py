@@ -102,19 +102,10 @@ def test_discover_sources_from_career_page_links(monkeypatch):
         text = html
 
     class FakeClient:
-        def __init__(self, *args, **kwargs):
-            pass
-
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *args):
-            return False
-
-        def get(self, url, *args, **kwargs):
+        def get_sync(self, url, timeout=None, headers=None):
             return FakeResp()
 
-    monkeypatch.setattr(job_sources.httpx, "Client", FakeClient)
+    monkeypatch.setattr(job_sources, "get_client", lambda: FakeClient())
     found = job_sources.discover_sources("acme.com", "Acme")
     assert found
     assert found[0]["provider"] == "greenhouse"
@@ -144,25 +135,17 @@ def test_fetch_career_page_json_ld(monkeypatch):
 def test_discover_sources_drops_unverified_guesses(monkeypatch):
     """A guessed board URL that does not answer must not become a source."""
     monkeypatch.setattr(job_sources, "_board_exists", lambda url, provider, timeout: False)
+    monkeypatch.setattr(job_sources.ats_backends, "find_company", lambda name, limit=5: [])
 
     class FakeResp:
         status_code = 404
         text = ""
 
     class FakeClient:
-        def __init__(self, *args, **kwargs):
-            pass
-
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *args):
-            return False
-
-        def get(self, url, *args, **kwargs):
+        def get_sync(self, url, timeout=None, headers=None):
             return FakeResp()
 
-    monkeypatch.setattr(job_sources.httpx, "Client", FakeClient)
+    monkeypatch.setattr(job_sources, "get_client", lambda: FakeClient())
     found = job_sources.discover_sources("acme.com", "Acme")
     assert found == []
 
@@ -180,19 +163,10 @@ def test_board_exists_rejects_empty_boards(monkeypatch):
     class FakeClient:
         payload = []
 
-        def __init__(self, *args, **kwargs):
-            pass
-
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *args):
-            return False
-
-        def get(self, url, *args, **kwargs):
+        def get_sync(self, url, timeout=None, headers=None):
             return FakeResp(FakeClient.payload)
 
-    monkeypatch.setattr(job_sources.httpx, "Client", FakeClient)
+    monkeypatch.setattr(job_sources, "get_client", lambda: FakeClient())
     FakeClient.payload = []
     assert job_sources._board_exists("https://jobs.lever.co/acme", "lever", 1) is False
 
@@ -304,7 +278,7 @@ def test_run_scrape_records_run(monkeypatch, client):
     monkeypatch.setattr(
         scraper.job_sources,
         "fetch_jobs",
-        lambda url, provider=None: [],
+        lambda url, provider=None, **kwargs: [],
     )
 
     summary = scraper.run_scrape(trigger="manual", include_portals=True, include_sources=True)
@@ -346,7 +320,7 @@ def test_scrape_source_stores_jobs(monkeypatch, client):
     monkeypatch.setattr(
         scraper.job_sources,
         "fetch_jobs",
-        lambda url, provider=None: [
+        lambda url, provider=None, **kwargs: [
             job_sources.ScrapedJob(
                 title="Frontend Engineer",
                 company="Acme",
@@ -394,3 +368,130 @@ def test_list_runs_and_status_after_run(client):
         assert status["last_run"] is not None
     finally:
         db.close()
+
+
+def test_source_validators_are_persisted(monkeypatch, client):
+    """The validators a board hands out are stored so the next run can ask
+    for a conditional GET."""
+    from backend.app.db import SessionLocal
+    from backend.app.services.http_client import HttpCapture
+
+    class FakeClient:
+        def seed_validators(self, payload):
+            self.seeded = payload
+
+        def capture(self):
+            capture = HttpCapture()
+            capture.validators = {
+                "https://boards-api.greenhouse.io/v1/boards/acme/jobs": {
+                    "etag": "W/\"abc\"",
+                    "last_modified": None,
+                }
+            }
+
+            class Ctx:
+                def __enter__(self):
+                    return capture
+
+                def __exit__(self, *args):
+                    return False
+
+            return Ctx()
+
+    monkeypatch.setattr(scraper, "get_client", lambda: FakeClient())
+    monkeypatch.setattr(
+        scraper.job_sources,
+        "fetch_jobs",
+        lambda url, provider=None, **kwargs: [
+            job_sources.ScrapedJob(
+                title="Frontend Engineer",
+                company="Acme",
+                url="https://boards.greenhouse.io/acme/jobs/9",
+                location="Pune",
+                description="React",
+                source="greenhouse",
+                provider="greenhouse",
+            )
+        ],
+    )
+
+    db = SessionLocal()
+    try:
+        source = ScrapeSource(
+            kind="ats",
+            provider="greenhouse",
+            name="Acme validators",
+            url="https://boards.greenhouse.io/acme",
+        )
+        db.add(source)
+        db.commit()
+        db.refresh(source)
+        source_id = source.id
+
+        result = scraper.scrape_source(db, source)
+        assert result["status"] == "ok"
+
+        db.expire_all()
+        stored = db.get(ScrapeSource, source_id)
+        assert stored.etag
+        assert "abc" in stored.etag
+    finally:
+        db.close()
+
+
+def test_missing_schema_columns_are_added():
+    """A database that predates the ATS columns is patched on the spot."""
+    from backend.app import db as db_module
+
+    db_module._schema_ready = False
+    try:
+        assert db_module.ensure_schema() is True
+        assert db_module._schema_ready is True
+        assert db_module.schema_drift() == []
+    finally:
+        db_module._schema_ready = False
+
+
+def test_schema_drift_is_reported_and_patched():
+    """A missing column is detected and added without a manual migration."""
+    from sqlalchemy import inspect, text
+
+    from backend.app import db as db_module
+
+    db_module._schema_ready = False
+    try:
+        with db_module.engine.begin() as conn:
+            conn.execute(text("ALTER TABLE scrape_sources DROP COLUMN etag"))
+        assert "scrape_sources.etag" in db_module.schema_drift()
+
+        assert db_module.ensure_schema() is True
+        assert db_module.schema_drift() == []
+        columns = {c["name"] for c in inspect(db_module.engine).get_columns("scrape_sources")}
+        assert "etag" in columns
+    finally:
+        db_module._schema_ready = False
+
+
+def test_sources_phase_failure_does_not_fail_the_run(monkeypatch, client):
+    """A broken sources phase is recorded, but the run still completes."""
+    from backend.app.db import SessionLocal
+
+    db = SessionLocal()
+    try:
+        db.add(ScrapeSource(kind="ats", provider="greenhouse", name="Broken", url="https://x.example"))
+        db.commit()
+    finally:
+        db.close()
+
+    monkeypatch.setattr(scraper, "scrape_and_store", lambda **kwargs: {"inserted": 1, "found": 2, "sites": {"indeed": 1}, "errors": {}})
+
+    def boom(*args, **kwargs):
+        raise RuntimeError("sources exploded")
+
+    monkeypatch.setattr(scraper, "_scrape_sources_parallel", boom)
+
+    summary = scraper.run_scrape(trigger="manual", include_portals=True, include_sources=True)
+    assert summary["status"] == "completed"
+    assert summary["inserted"] == 1
+    assert summary["found"] == 2
+    assert "sources" in summary["detail"]["errors"]

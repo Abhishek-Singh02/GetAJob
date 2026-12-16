@@ -209,6 +209,9 @@ class ScrapeSource(Base):
     provider = Column(String, default="")  # greenhouse, lever, ashby, ...
     name = Column(String, unique=True, index=True)
     url = Column(String, nullable=True)
+    ats_type = Column(String, nullable=True)
+    ats_slug = Column(String, nullable=True)
+    etag = Column(String, nullable=True)
     company_id = Column(Integer, ForeignKey("companies.id"), nullable=True)
     enabled = Column(Boolean, default=True)
     status = Column(String, default="pending")
