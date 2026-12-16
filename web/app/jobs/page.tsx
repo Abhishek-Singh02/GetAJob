@@ -3,12 +3,22 @@
 import { ColumnDef } from "@tanstack/react-table";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
-import { api, Job } from "@/lib/api";
+import { AlertTriangle, Loader2, Play, Square } from "lucide-react";
+import { api, Job, ScoringStatus } from "@/lib/api";
 import { Badge, statusColor } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { DataTable } from "@/components/ui/data-table";
 
 const STATUSES = ["", "new", "scored", "shortlisted", "applied", "ignored"];
+
+const REASON_LABELS: Record<string, string> = {
+  location: "Outside target locations",
+  role: "Title outside target role families",
+  salary: "Salary below target band",
+  keywords: "Too few profile keyword hits",
+  profiles: "Resume profiles missing",
+  error: "Errors",
+};
 
 export default function JobsPage() {
   const qc = useQueryClient();
@@ -17,15 +27,43 @@ export default function JobsPage() {
   const [minScore, setMinScore] = useState("");
   const [selected, setSelected] = useState<Job | null>(null);
 
+  const filters = useMemo(
+    () => ({
+      status: status || undefined,
+      company: company || undefined,
+      min_score: minScore || undefined,
+    }),
+    [status, company, minScore],
+  );
+
   const { data, isLoading, error } = useQuery({
     queryKey: ["jobs", status, company, minScore],
-    queryFn: () =>
-      api.jobs({
-        status: status || undefined,
-        company: company || undefined,
-        min_score: minScore || undefined,
-        limit: 200,
-      }),
+    queryFn: () => api.jobs({ ...filters, limit: 200 }),
+  });
+
+  const counts = useQuery({
+    queryKey: ["jobs-count", status, company, minScore],
+    queryFn: () => api.jobCount(filters),
+  });
+
+  const scoring = useQuery({
+    queryKey: ["scoring-status"],
+    queryFn: api.scoringStatus,
+    refetchInterval: (query) => (query.state.data?.running ? 2000 : 10000),
+  });
+
+  const startScoring = useMutation({
+    mutationFn: api.startScoring,
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["scoring-status"] });
+      qc.invalidateQueries({ queryKey: ["jobs"] });
+      qc.invalidateQueries({ queryKey: ["jobs-count"] });
+    },
+  });
+
+  const stopScoring = useMutation({
+    mutationFn: api.stopScoring,
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["scoring-status"] }),
   });
 
   const update = useMutation({
@@ -145,13 +183,29 @@ export default function JobsPage() {
       {isLoading && <p className="text-sm text-slate-500">Loading…</p>}
       {error && <p className="text-sm text-red-600">{(error as Error).message}</p>}
 
+      <ScoringPanel
+        status={scoring.data}
+        pending={counts.data?.pending_score ?? 0}
+        onStart={() => startScoring.mutate()}
+        onStop={() => stopScoring.mutate()}
+        starting={startScoring.isPending}
+        stopping={stopScoring.isPending}
+        error={startScoring.error || stopScoring.error}
+      />
+
       {data && (
-        <DataTable
-          columns={columns}
-          data={data}
-          emptyMessage="No jobs match these filters."
-          initialSorting={[{ id: "score", desc: true }]}
-        />
+        <>
+          <p className="text-xs text-slate-500">
+            Showing {data.length} of {counts.data?.total ?? data.length} matching jobs. The table
+            loads up to 200 rows at a time — narrow the filters to see the rest.
+          </p>
+          <DataTable
+            columns={columns}
+            data={data}
+            emptyMessage="No jobs match these filters."
+            initialSorting={[{ id: "score", desc: true }]}
+          />
+        </>
       )}
 
       {selected && (
@@ -238,6 +292,115 @@ export default function JobsPage() {
           </div>
         </div>
       )}
+    </div>
+  );
+}
+
+function ScoringPanel({
+  status,
+  pending,
+  onStart,
+  onStop,
+  starting,
+  stopping,
+  error,
+}: {
+  status?: ScoringStatus;
+  pending: number;
+  onStart: () => void;
+  onStop: () => void;
+  starting: boolean;
+  stopping: boolean;
+  error: unknown;
+}) {
+  const running = status?.running ?? false;
+  const reasons = Object.entries(status?.reasons ?? {});
+  const progress = pending + (status?.considered ?? 0);
+
+  return (
+    <section className="rounded-lg border border-slate-200 bg-white p-4">
+      <div className="flex flex-wrap items-start gap-3">
+        <div className="min-w-0">
+          <h2 className="text-sm font-semibold">Score all jobs</h2>
+          <p className="mt-0.5 text-xs text-slate-500">
+            Matches every pending job against your resume profiles with the LLM. Each job is
+            scored once; rejected jobs are marked ignored with the reason recorded.
+          </p>
+        </div>
+        <div className="ml-auto flex items-center gap-2">
+          {running ? (
+            <Button variant="danger" onClick={onStop} disabled={stopping}>
+              <Square className="mr-1.5 h-4 w-4" />
+              {status?.stopping ? "Stopping…" : "Stop scoring"}
+            </Button>
+          ) : (
+            <Button onClick={onStart} disabled={starting || pending === 0}>
+              {starting ? (
+                <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />
+              ) : (
+                <Play className="mr-1.5 h-4 w-4" />
+              )}
+              {pending === 0 ? "Nothing to score" : "Start scoring"}
+            </Button>
+          )}
+        </div>
+      </div>
+
+      <div className="mt-3 grid gap-3 sm:grid-cols-4">
+        <Stat label="Pending" value={pending} />
+        <Stat label="Scored" value={status?.scored ?? 0} />
+        <Stat label="Rejected" value={status?.ignored ?? 0} />
+        <Stat label="Errors" value={status?.errors ?? 0} />
+      </div>
+
+      {running && progress > 0 && (
+        <div className="mt-3">
+          <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
+            <div
+              className="h-full bg-slate-900 transition-all"
+              style={{
+                width: `${Math.min(100, Math.round(((status?.considered ?? 0) / progress) * 100))}%`,
+              }}
+            />
+          </div>
+          <p className="mt-1 text-xs text-slate-500">
+            {status?.considered ?? 0} of {progress} processed · {status?.elapsed_seconds ?? 0}s
+            elapsed
+          </p>
+        </div>
+      )}
+
+      {reasons.length > 0 && (
+        <div className="mt-3 rounded-md bg-slate-50 p-3">
+          <div className="flex items-center gap-1.5 text-xs font-medium text-slate-700">
+            <AlertTriangle className="h-3.5 w-3.5" />
+            Why jobs were rejected
+          </div>
+          <ul className="mt-1.5 space-y-0.5">
+            {reasons.map(([reason, count]) => (
+              <li key={reason} className="text-xs text-slate-600">
+                {REASON_LABELS[reason] ?? reason}: <span className="font-mono">{count}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
+      {status?.last_error && (
+        <p className="mt-2 text-xs text-red-600">Last error: {status.last_error}</p>
+      )}
+      {error != null && (
+        <p className="mt-2 text-xs text-red-600">{(error as Error).message}</p>
+      )}
+    </section>
+  );
+}
+
+function Stat({ label, value }: { label: string; value: number }) {
+  return (
+    <div className="rounded-md border border-slate-200 px-3 py-2">
+      <p className="text-xs uppercase tracking-wide text-slate-500">{label}</p>
+      <p className="mt-0.5 font-mono text-lg font-semibold">{value}</p>
     </div>
   );
 }

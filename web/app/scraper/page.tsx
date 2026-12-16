@@ -86,12 +86,17 @@ export default function ScraperPage() {
 
   const scoreJobs = useMutation({
     mutationFn: () => api.scoreJobs(20),
-    onSuccess: (result) =>
+    onSuccess: (result) => {
+      const reasons = Object.entries(result.reasons ?? {})
+        .map(([reason, count]) => `${reason}: ${count}`)
+        .join(", ");
       setMessage(
-        `Scored ${(result as { scored?: number }).scored ?? 0} job(s), skipped ${
-          (result as { skipped?: number }).skipped ?? 0
-        }.`,
-      ),
+        `Scored ${result.scored ?? 0} job(s), rejected ${result.ignored ?? 0}` +
+          (reasons ? ` (${reasons})` : "") +
+          `.`,
+      );
+      qc.invalidateQueries({ queryKey: ["scrape-status"] });
+    },
     onError: (error: Error) => setMessage(error.message),
   });
 
@@ -229,6 +234,18 @@ export default function ScraperPage() {
               onClick={() => scoreJobs.mutate()}
               disabled={scoreJobs.isPending}
             />
+            <div className="rounded-md border border-slate-200 px-3 py-2 text-sm">
+              <span className="block font-medium">Score all jobs</span>
+              <span className="block text-xs text-slate-500">
+                Start or stop a background run over every pending job
+              </span>
+              <Link
+                href="/jobs"
+                className="mt-1.5 inline-block text-xs font-medium text-blue-600 hover:underline"
+              >
+                Open the jobs page →
+              </Link>
+            </div>
           </div>
           <div className="mt-3 rounded-md bg-slate-50 p-3 text-xs text-slate-600">
             <div className="flex items-center gap-1.5 font-medium text-slate-700">

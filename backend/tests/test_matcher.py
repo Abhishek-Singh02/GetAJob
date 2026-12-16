@@ -35,15 +35,17 @@ def test_prefilter_job_counts_hits():
 def test_process_job_ignored_below_prefilter(monkeypatch):
     import backend.app.services.matcher as matcher
 
-    matcher.SessionLocal = TestSession
+    monkeypatch.setattr(matcher, "SessionLocal", TestSession)
 
     db = TestSession()
+    db.add(Document(label="resume_a", profile_json={"skills": ["python", "fastapi"]}))
     job = Job(
         source="indeed",
         job_url="u1",
         dedupe_hash="h1",
-        title="Chef",
+        title="Senior Frontend Engineer",
         company_name="Food Co",
+        location="Pune, India",
         description="Cooking only",
         status=JobStatus.NEW,
     )
@@ -52,19 +54,21 @@ def test_process_job_ignored_below_prefilter(monkeypatch):
     job_id = job.id
     db.close()
 
-    matcher.process_job(job_id)
+    result = matcher.process_job(job_id)
 
     db = TestSession()
     stored = db.get(Job, job_id)
     assert stored.status == JobStatus.IGNORED
     assert stored.score is None
+    assert result["outcome"] == "ignored"
+    assert result["reason"] == "keywords"
     db.close()
 
 
 def test_process_job_scores_and_shortlists(monkeypatch):
     import backend.app.services.matcher as matcher
 
-    matcher.SessionLocal = TestSession
+    monkeypatch.setattr(matcher, "SessionLocal", TestSession)
 
     db = TestSession()
     db.add(Document(label="resume_a", profile_json={"skills": ["python", "fastapi"]}))

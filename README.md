@@ -105,7 +105,7 @@ This is the one page that feeds everything else. Open
 | **Jobs scraped** | Total jobs in the database, how many are still `new`, how many arrived today. |
 | **Failed runs** | How many scrape runs have failed overall. |
 | **Scrape actions** | `Scrape everything`, `Scrape portals only`, `Scrape company sources`, `Discover new sources`. |
-| **Match and score** | `Build profiles` (LLM, once per resume) and `Score new jobs` (up to 20 pending jobs per click). |
+| **Match and score** | `Build profiles` (LLM, once per resume) and `Score new jobs` (up to 20 pending jobs per click). The Jobs page has a **Score all jobs** panel that runs the whole backlog in the background and can be stopped mid-flight. |
 | **Company sources** | Every registered board: provider, last status, last error, jobs found/inserted, On/Off toggle and a delete button. |
 | **Run history** | Every run: id, time, trigger (`manual` / `scheduler`), status, found, inserted, duration. |
 
@@ -133,7 +133,7 @@ roles can be matched to the HR contact from your sheet.
 
 **Recommended rhythm**
 
-- **Every day**: `Scrape everything` → `Score new jobs` → review `/jobs`.
+- **Every day**: `Scrape everything` → `Score new jobs` (or start **Score all jobs** on `/jobs`) → review `/jobs`.
 - **Once a week**: `Discover new sources` (it probes 25 companies per call —
   click it a few times, or raise `scraping.company_sources.discovery_limit`).
 - **Always**: if a board shows a red error, turn it **Off**. If the board is
@@ -209,6 +209,8 @@ schedule with `DRY_RUN=true` and then flip to live.
 | See scrape history | Scraper → Run history | `GET /scrape/runs`, `GET /scrape/status` |
 | Build resume profiles | Scraper → Build profiles | `POST /jobs/profiles/build` |
 | Score new jobs | Scraper → Score new jobs | `POST /jobs/score` |
+| Score the whole backlog | Jobs → Score all jobs | `POST /jobs/score/start`, `POST /jobs/score/stop`, `GET /jobs/score/status` |
+| Count jobs matching a filter | Jobs → row count line | `GET /jobs/count` |
 | Build today's queue | Today → Build queue | `POST /queue/build` |
 | Send | Today → Start today's run | `POST /runs/start` |
 | Stop | Today → Stop | `POST /runs/stop` |
@@ -224,7 +226,7 @@ schedule with `DRY_RUN=true` and then flip to live.
 |---|---|
 | **Dashboard** | The landing page. One screen with the numbers that matter: sent today, company coverage, reply/bounce rate, shortlisted jobs, daily capacity per account, a 14-day outreach pace chart, both funnels, recent activity, and prioritised next actions with CTAs. |
 | **Scraper** | The job-hunting control center: trigger scrapes (portals and/or company ATS boards), discover new boards, build resume profiles, score new jobs, toggle/delete sources, and read run history. |
-| **Jobs** | Scraped jobs with score, reason, matched keywords. Shortlist / ignore, pick Resume A or B, open the posting. |
+| **Jobs** | Scraped jobs with score, reason, matched keywords. Shortlist / ignore, pick Resume A or B, open the posting. A **Score all jobs** panel starts a background run over every pending job (with a stop button, live progress and a breakdown of why jobs were rejected). The table shows "Showing N of M matching jobs" — it loads up to 200 rows, so narrow the filters to see the rest. |
 | **Today** | The daily driver: build the queue, preview it, skip rows, start/stop the run, watch account state. |
 | **Companies** | Every company from the imported sheet with contact counts, sent/replied/bounced counts, emails today, last contacted date. Filter by `never` / `today` / `ever`. |
 | **Contacts** | Every imported contact with validity, MX status, assigned account and status. Filter by status, company, valid-only. |

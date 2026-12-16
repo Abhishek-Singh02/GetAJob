@@ -74,7 +74,9 @@ auto-refreshes every 5 seconds.
 
 Daily:
 1. **Scrape everything** (portals + enabled company boards).
-2. **Score new jobs** (up to 20 pending jobs per click; repeat for more).
+2. **Score new jobs** (up to 20 pending jobs per click; repeat for more), or
+   open `/jobs` and use the **Score all jobs** panel to run the whole backlog
+   in the background and stop it when you want.
 3. Review `/jobs`, shortlist what fits, pick Resume A or B.
 
 Weekly:
@@ -102,6 +104,10 @@ curl "localhost:8000/scrape/runs?limit=10"                      # run history
 curl "localhost:8000/scrape/status"                             # counters
 curl -X POST "localhost:8000/jobs/profiles/build"               # resume profiles
 curl -X POST "localhost:8000/jobs/score?limit=50"               # score jobs
+curl -X POST "localhost:8000/jobs/score/start"                 # score every pending job
+curl -X POST "localhost:8000/jobs/score/stop"                  # stop that run
+curl "localhost:8000/jobs/score/status"                        # progress + rejection reasons
+curl "localhost:8000/jobs/count"                               # total jobs + pending score
 ```
 `POST /scrape/run` returns immediately with a run id; the work continues in
 the background. `GET /scrape/runs` shows the outcome. Only one scrape runs at
@@ -128,7 +134,14 @@ stored per source in `ScrapeSource.etag`.
   The `domain` column is also what ATS discovery uses.
 - Scrape now: `POST /scrape/run` (see "Job scraping loop").
 - Extract resume profiles: `POST /jobs/profiles/build` (once per resume).
-- Score pending jobs: `POST /jobs/score`.
+- Score pending jobs: `POST /jobs/score` (up to 200 per call, synchronous).
+- Score the whole backlog in the background: `POST /jobs/score/start`, stop it
+  with `POST /jobs/score/stop`, watch `GET /jobs/score/status`. The status
+  payload includes a `reasons` breakdown (`location`, `role`, `salary`,
+  `keywords`, `profiles`, `error`) so a run that scores nothing is explainable.
+- Why the Jobs page shows 200 rows: the table requests `limit=200`. The line
+  above it shows the real total from `GET /jobs/count`; narrow the filters to
+  reach the rest.
 - Build today's queue: `POST /queue/build` (dashboard `/today`).
 - Start/stop a run: `POST /runs/start`, `POST /runs/stop`.
 - Poll inbox / follow-ups: `POST /tracker/poll`, `POST /tracker/followups`.

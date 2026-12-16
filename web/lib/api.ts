@@ -282,11 +282,28 @@ export type ScrapeStatus = {
 };
 
 export type ScoreResponse = {
+  considered?: number;
   scored?: number;
-  skipped?: number;
-  errors?: string[];
+  ignored?: number;
+  errors?: number;
+  reasons?: Record<string, number>;
   [key: string]: unknown;
 };
+
+export type ScoringStatus = {
+  running: boolean;
+  stopping: boolean;
+  considered: number;
+  scored: number;
+  ignored: number;
+  errors: number;
+  reasons: Record<string, number>;
+  pending: number;
+  elapsed_seconds: number;
+  last_error: string | null;
+};
+
+export type JobCount = { total: number; pending_score: number };
 
 export const api = {
   jobs: (params?: Record<string, string | number | undefined>) => {
@@ -296,6 +313,14 @@ export const api = {
     });
     const q = qs.toString();
     return request<Job[]>(`/jobs${q ? `?${q}` : ""}`);
+  },
+  jobCount: (params?: Record<string, string | number | undefined>) => {
+    const qs = new URLSearchParams();
+    Object.entries(params || {}).forEach(([k, v]) => {
+      if (v !== undefined && v !== "") qs.set(k, String(v));
+    });
+    const q = qs.toString();
+    return request<JobCount>(`/jobs/count${q ? `?${q}` : ""}`);
   },
   updateJob: (id: number, patch: Partial<Pick<Job, "status" | "resume_choice" | "role_family">>) =>
     request<Job>(`/jobs/${id}`, { method: "PATCH", body: JSON.stringify(patch) }),
@@ -386,4 +411,7 @@ export const api = {
     request<Record<string, unknown>>(`/jobs/profiles/build?force=${force}`, { method: "POST" }),
   scoreJobs: (limit = 20) =>
     request<ScoreResponse>(`/jobs/score?limit=${limit}`, { method: "POST" }),
+  scoringStatus: () => request<ScoringStatus>("/jobs/score/status"),
+  startScoring: () => request<ScoringStatus>("/jobs/score/start", { method: "POST" }),
+  stopScoring: () => request<ScoringStatus>("/jobs/score/stop", { method: "POST" }),
 };

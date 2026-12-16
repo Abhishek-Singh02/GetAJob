@@ -125,12 +125,21 @@ def salary_matches(job: Job, config: dict | None = None) -> bool:
     return posted_lpa >= float(matching.get("min_ctc_lpa", 0) or 0) * 0.75
 
 
-def process_job(job_id: int) -> None:
+def process_job(job_id: int) -> dict:
+    """
+    Score one job against the resume profiles.
+
+    Returns an outcome dict so callers can explain what happened:
+    {"outcome": "scored"|"ignored"|"error"|"missing"|"already_scored",
+     "reason": "location"|"role"|"salary"|"keywords"|"profiles"|None}
+    """
     db = SessionLocal()
     try:
         job = db.get(Job, job_id)
-        if not job or job.score is not None:
-            return
+        if not job:
+            return {"outcome": "missing", "reason": None}
+        if job.score is not None:
+            return {"outcome": "already_scored", "reason": None}
 
         docs = db.query(Document).all()
         profiles = {d.label: d.profile_json for d in docs if d.profile_json}
@@ -141,30 +150,29 @@ def process_job(job_id: int) -> None:
             job.status = JobStatus.IGNORED
             job.score_reason = f"Location '{job.location}' is outside the target locations"
             db.commit()
-            return
+            return {"outcome": "ignored", "reason": "location"}
 
         if not role_matches(job):
             job.status = JobStatus.IGNORED
             job.score_reason = f"Title '{job.title}' is outside the target role families"
             db.commit()
-            return
+            return {"outcome": "ignored", "reason": "role"}
 
         if not salary_matches(job):
             job.status = JobStatus.IGNORED
             job.score_reason = f"Salary ceiling {job.salary_max} is below the target band"
             db.commit()
-            return
+            return {"outcome": "ignored", "reason": "salary"}
+
+        if not profiles:
+            return {"outcome": "error", "reason": "profiles"}
 
         hits, _matched = prefilter_job(job, profiles)
         if hits < matching_cfg.get("prefilter_min_keyword_hits", 2):
             job.status = JobStatus.IGNORED
+            job.score_reason = f"Only {hits} profile keyword hit(s); needs {matching_cfg.get('prefilter_min_keyword_hits', 2)}"
             db.commit()
-            return
-
-        if not profiles:
-            job.status = JobStatus.IGNORED
-            db.commit()
-            return
+            return {"outcome": "ignored", "reason": "keywords"}
 
         profile_json = {k: v for k, v in profiles.items() if k.startswith("resume")}
         if not profile_json:
@@ -183,6 +191,7 @@ def process_job(job_id: int) -> None:
             job.status = JobStatus.SCORED
 
         db.commit()
+        return {"outcome": "scored", "reason": None}
     finally:
         db.close()
 
@@ -211,7 +220,12 @@ def build_resume_profiles(db: Session, force: bool = False) -> dict[str, str]:
 
 
 def score_pending_jobs(db: Session, limit: int = 20) -> dict:
-    """Score jobs that have not been scored yet."""
+    """
+    Score jobs that have not been scored yet.
+
+    Returns the counts plus a `reasons` breakdown so the UI can explain why a
+    run produced no scores.
+    """
     ids = [
         row.id
         for row in db.query(Job.id)
@@ -223,15 +237,29 @@ def score_pending_jobs(db: Session, limit: int = 20) -> dict:
     scored = 0
     ignored = 0
     errors = 0
+    reasons: dict[str, int] = {}
     for job_id in ids:
         try:
-            process_job(job_id)
+            result = process_job(job_id)
         except Exception:  # noqa: BLE001
             errors += 1
+            reasons["error"] = reasons.get("error", 0) + 1
             continue
-        check = db.get(Job, job_id)
-        if check and check.score is not None:
+        outcome = result.get("outcome")
+        if outcome == "scored":
             scored += 1
-        else:
+        elif outcome == "ignored":
             ignored += 1
-    return {"considered": len(ids), "scored": scored, "ignored": ignored, "errors": errors}
+            reason = result.get("reason") or "other"
+            reasons[reason] = reasons.get(reason, 0) + 1
+        elif outcome == "error":
+            errors += 1
+            reason = result.get("reason") or "error"
+            reasons[reason] = reasons.get(reason, 0) + 1
+    return {
+        "considered": len(ids),
+        "scored": scored,
+        "ignored": ignored,
+        "errors": errors,
+        "reasons": reasons,
+    }
