@@ -221,8 +221,8 @@ def _action_items(
                 "severity": "warning",
                 "title": "No jobs scraped yet",
                 "detail": "Run a scrape so account A has roles to apply to.",
-                "cta": "Open Today",
-                "href": "/today",
+                "cta": "Open Scraper",
+                "href": "/scraper",
             }
         )
 

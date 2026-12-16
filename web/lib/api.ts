@@ -239,6 +239,55 @@ export type Run = {
 
 export type SettingsPayload = { config: Record<string, unknown> };
 
+export type ScrapeRun = {
+  id: number;
+  status: string;
+  trigger: string;
+  started_at: string | null;
+  ended_at: string | null;
+  inserted: number;
+  found: number;
+  sources_ok: number;
+  sources_failed: number;
+  duration_seconds: number | null;
+  detail: Record<string, unknown> | null;
+  error: string | null;
+};
+
+export type ScrapeSource = {
+  id: number;
+  kind: string;
+  provider: string;
+  name: string;
+  url: string | null;
+  company_id: number | null;
+  enabled: boolean;
+  status: string | null;
+  last_run_at: string | null;
+  last_status: string | null;
+  last_error: string | null;
+  last_inserted: number;
+  total_inserted: number;
+  jobs_found: number;
+  notes: string | null;
+};
+
+export type ScrapeStatus = {
+  running: boolean;
+  active_run_id: number | null;
+  last_run: ScrapeRun | null;
+  sources: { total: number; enabled: number; by_kind: Record<string, number> };
+  jobs: { total: number; new: number; today: number };
+  runs: { total: number; failed: number };
+};
+
+export type ScoreResponse = {
+  scored?: number;
+  skipped?: number;
+  errors?: string[];
+  [key: string]: unknown;
+};
+
 export const api = {
   jobs: (params?: Record<string, string | number | undefined>) => {
     const qs = new URLSearchParams();
@@ -304,4 +353,37 @@ export const api = {
 
   pollTracker: () => request<Record<string, unknown>>("/tracker/poll", { method: "POST" }),
   enqueueFollowups: () => request<{ created: number }>("/tracker/followups", { method: "POST" }),
+
+  scrapeStatus: () => request<ScrapeStatus>("/scrape/status"),
+  scrapeRuns: (limit = 20) => request<ScrapeRun[]>(`/scrape/runs?limit=${limit}`),
+  scrapeSources: () => request<ScrapeSource[]>("/scrape/sources"),
+  triggerScrape: (opts?: { portals?: boolean; sources?: boolean; max_sources?: number }) => {
+    const qs = new URLSearchParams();
+    if (opts?.portals !== undefined) qs.set("portals", String(opts.portals));
+    if (opts?.sources !== undefined) qs.set("sources", String(opts.sources));
+    if (opts?.max_sources) qs.set("max_sources", String(opts.max_sources));
+    const q = qs.toString();
+    return request<ScrapeRun>(`/scrape/run${q ? `?${q}` : ""}`, { method: "POST" });
+  },
+  updateScrapeSource: (id: number, patch: Partial<Pick<ScrapeSource, "enabled" | "url" | "name" | "notes">>) =>
+    request<{ id: number; enabled: boolean; name: string; url: string | null }>(
+      `/scrape/sources/${id}`,
+      { method: "PATCH", body: JSON.stringify(patch) },
+    ),
+  deleteScrapeSource: (id: number) =>
+    request<{ deleted: number }>(`/scrape/sources/${id}`, { method: "DELETE" }),
+  refreshScrapeSources: (limit = 25) =>
+    request<{ added: number; refreshed: number; scanned: number; errors: Record<string, string> }>(
+      `/scrape/sources/refresh?limit=${limit}`,
+      { method: "POST" },
+    ),
+  importScrapeSources: (sources: { name: string; url: string; kind?: string; provider?: string }[]) =>
+    request<{ added: number; skipped: number }>("/scrape/sources/import", {
+      method: "POST",
+      body: JSON.stringify({ sources }),
+    }),
+  buildProfiles: (force = false) =>
+    request<Record<string, unknown>>(`/jobs/profiles/build?force=${force}`, { method: "POST" }),
+  scoreJobs: (limit = 20) =>
+    request<ScoreResponse>(`/jobs/score?limit=${limit}`, { method: "POST" }),
 };

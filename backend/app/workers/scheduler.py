@@ -9,7 +9,7 @@ from apscheduler.schedulers.background import BackgroundScheduler
 from backend.app.config import config_yaml
 from backend.app.db import SessionLocal
 from backend.app.services import tracker
-from backend.app.services.scraper import scrape_and_store
+from backend.app.services.scraper import execute_run, create_run, scrape_in_progress
 
 logger = logging.getLogger(__name__)
 
@@ -17,19 +17,26 @@ _scheduler: BackgroundScheduler | None = None
 
 
 def _run_scrape() -> None:
-    for profile in config_yaml.get("search_profiles", []):
-        try:
-            scrape_and_store(
-                name=profile["name"],
-                terms=profile["terms"],
-                locations=profile.get("locations", []),
-                sites=profile.get("sites", []),
-                hours_old=profile.get("hours_old", 72),
-                results_wanted=profile.get("results_wanted", 50),
-                country_indeed=profile.get("country_indeed", "India"),
-            )
-        except Exception as e:  # noqa: BLE001
-            logger.error("Scheduled scrape failed for %s: %s", profile.get("name"), e)
+    """Scheduled scrape. Recorded as a ScrapeRun so the web app can show it."""
+    if scrape_in_progress():
+        logger.info("Skipping scheduled scrape: a scrape is already running")
+        return
+
+    scraping = config_yaml.get("scraping") or {}
+    portals_enabled = bool((scraping.get("portals") or {}).get("enabled", True))
+    sources_enabled = bool((scraping.get("company_sources") or {}).get("enabled", True))
+    max_sources = (scraping.get("company_sources") or {}).get("max_per_run")
+
+    run = create_run(trigger="scheduler")
+    try:
+        execute_run(
+            run.id,
+            include_portals=portals_enabled,
+            include_sources=sources_enabled,
+            max_sources=max_sources,
+        )
+    except Exception as e:  # noqa: BLE001
+        logger.error("Scheduled scrape failed: %s", e)
 
 
 def _run_tracker() -> None:

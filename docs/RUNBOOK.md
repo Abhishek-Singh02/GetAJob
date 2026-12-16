@@ -23,6 +23,14 @@ make reset-db     # delete + recreate the DB
 ```
 Migration env: `PYTHONPATH=$(pwd) alembic -c backend/alembic.ini upgrade head`.
 
+The `scrape_sources` / `scrape_runs` migration (`b2c7d1e4f908`) is
+idempotent - it inspects the live schema first, so it is safe to re-run.
+
+Backup before experimenting with the live database:
+```bash
+cp data/jobapply.db /var/folders/.../jobapply.db.bak   # or any path you own
+```
+
 ## Run
 ```bash
 make api          # FastAPI on http://127.0.0.1:8000  (docs at /docs)
@@ -55,13 +63,57 @@ make lint         # python compileall + tsc --noEmit
 Re-running "Build queue" on the same day is safe: companies already emailed
 today are skipped. The Dashboard refreshes itself every 15 seconds.
 
+## Job scraping loop
+The Scraper page (http://localhost:3000/scraper) is the control center. It
+auto-refreshes every 5 seconds.
+
+Daily:
+1. **Scrape everything** (portals + enabled company boards).
+2. **Score new jobs** (up to 20 pending jobs per click; repeat for more).
+3. Review `/jobs`, shortlist what fits, pick Resume A or B.
+
+Weekly:
+4. **Discover new sources** - probes `scraping.company_sources.discovery_limit`
+   companies for an ATS board or career page and registers what it finds.
+   Run it a few times to cover more of the sheet, or raise the limit.
+5. Turn **Off** any board that errors; delete the ones that are not job
+   boards (trash icon).
+
+Once (after changing resumes):
+6. **Build profiles** - re-extracts the resume profiles with the LLM.
+
+API equivalents:
+```bash
+curl -X POST "localhost:8000/scrape/run"                       # both
+curl -X POST "localhost:8000/scrape/run?sources=false"         # portals only
+curl -X POST "localhost:8000/scrape/run?portals=false"         # company boards only
+curl -X POST "localhost:8000/scrape/run?portals=false&max_sources=5"
+curl -X POST "localhost:8000/scrape/sources/refresh?limit=25"   # discover boards
+curl "localhost:8000/scrape/sources"                            # list boards
+curl -X PATCH "localhost:8000/scrape/sources/3" \
+  -H 'Content-Type: application/json' -d '{"enabled": false}'   # disable
+curl -X DELETE "localhost:8000/scrape/sources/3"                # remove
+curl "localhost:8000/scrape/runs?limit=10"                      # run history
+curl "localhost:8000/scrape/status"                             # counters
+curl -X POST "localhost:8000/jobs/profiles/build"               # resume profiles
+curl -X POST "localhost:8000/jobs/score?limit=50"               # score jobs
+```
+`POST /scrape/run` returns immediately with a run id; the work continues in
+the background. `GET /scrape/runs` shows the outcome. Only one scrape runs at
+a time - a second request while one is active returns `409`.
+
+Scheduling: APScheduler runs a scrape at 08:00 and 18:00, recorded with
+`trigger="scheduler"`. It honours `scraping.portals.enabled`,
+`scraping.company_sources.enabled` and `scraping.company_sources.max_per_run`.
+
 ## Common tasks
 - Import HR sheet (API): `POST /import/contacts` (multipart `file` +
   `column_mapping_json`, e.g.
   `{"company":"Company","name":"Name","email":"Email","role":"Title","domain":"Domain"}`).
   `company` and `email` are required. Re-importing the same sheet is safe -
   existing emails are skipped. Or call `importer.import_hr_sheet(path, mapping)`.
-- Scrape now: `POST /scrape/run`.
+  The `domain` column is also what ATS discovery uses.
+- Scrape now: `POST /scrape/run` (see "Job scraping loop").
 - Extract resume profiles: `POST /jobs/profiles/build` (once per resume).
 - Score pending jobs: `POST /jobs/score`.
 - Build today's queue: `POST /queue/build` (dashboard `/today`).
@@ -84,12 +136,22 @@ with at most `contacts_per_company_per_day` contact(s) per company. Off by
 default.
 
 ## Safety
-- Keep `DRY_RUN=true` until the Phase 5 real-send gate passes. DRY_RUN writes
-  `data/outbox/email-<id>.eml` instead of sending.
+- Live sending is ON (`DRY_RUN=false`) but gated by
+  `config.yaml -> queue.allowed_contact_emails`. Only addresses on that list
+  can ever be queued. Do not clear it while `DRY_RUN=false`.
+- To rehearse, set `DRY_RUN=true`: the sender writes
+  `data/outbox/email-<id>.eml` instead of sending. Inspect one with any mail
+  client.
 - Never commit `.env`, `data/`, or `web/.env.local` (in `.gitignore`).
-- Inspect a dry-run message: open `data/outbox/email-<id>.eml`.
+- Scraping is read-only against job boards. Disable a board that errors
+  instead of retrying it forever.
 
 ## Reset a stuck state
 - If a run looks stuck: `POST /runs/stop`. Emails left in `sending` (from a hard
   crash) can be manually reset to `queued`; the unique constraint still prevents
   duplicates.
+- If a scrape looks stuck: `GET /scrape/status` shows `running: true` and the
+  active run id. `POST /scrape/run` returns `409` while a run holds the lock.
+  The lock is released when the run finishes or the API process restarts.
+- If a board keeps failing: `PATCH /scrape/sources/{id}` with
+  `{"enabled": false}`, or delete it entirely.

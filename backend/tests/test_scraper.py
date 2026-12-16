@@ -13,12 +13,12 @@ engine = create_engine(
     poolclass=StaticPool,
 )
 TestSession = sessionmaker(autocommit=False, autoflush=False, bind=engine)
-scraper.SessionLocal = TestSession
 
 
 @pytest.fixture(autouse=True)
-def setup_db():
+def setup_db(monkeypatch):
     Base.metadata.create_all(bind=engine)
+    monkeypatch.setattr(scraper, "SessionLocal", TestSession)
     yield
     Base.metadata.drop_all(bind=engine)
 

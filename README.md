@@ -1,15 +1,18 @@
 # GetAJob
 
-Local job-application automation. It does two things, both driven from one
+Local job-application automation. It does three things, all driven from one
 dashboard:
 
-1. **Targeted applications (account A)** — scrapes jobs from Indeed/Naukri,
-   scores them against your two resume profiles, and sends a role-specific
-   application with the right resume + cover letter to a real contact at that
-   company.
+1. **Targeted applications (account A)** — scrapes jobs from Indeed/Naukri and
+   from company ATS boards (Greenhouse, Lever, Ashby, Workday, ...) plus
+   company career pages, scores them against your two resume profiles, and
+   sends a role-specific application with the right resume + cover letter to a
+   real contact at that company.
 2. **Generic outreach campaign (account B)** — walks the imported HR contact
    sheet **one company at a time, day by day**, so no single day hammers a
    company and the list is covered gradually instead of blasted at once.
+3. **Scraper control center** — one page (`/scraper`) to trigger scrapes,
+   discover new company job boards, watch run history and score new jobs.
 
 Everything binds to `127.0.0.1`. See `docs/PLAN.md` for the full plan,
 `docs/RUNBOOK.md` for command reference, and `docs/HANDOFF.md` for current
@@ -17,7 +20,8 @@ state and known issues.
 
 ## Stack
 - Backend: Python 3.11+, FastAPI, SQLAlchemy 2.x, Alembic, SQLite (WAL)
-- Scraping: `python-jobspy` (Indeed, Naukri; LinkedIn off by default)
+- Scraping: `python-jobspy` (Indeed, Naukri; LinkedIn off by default) +
+  a direct ATS/career-page reader (`httpx` + BeautifulSoup, no browser)
 - Matching: keyword prefilter + one LLM call per job via OmniRoute/`instructor`
 - Email: `aiosmtplib` (SMTP) + `imap-tools` (IMAP tracking), Jinja2 templates
 - Scheduling: APScheduler inside the FastAPI process
@@ -67,16 +71,73 @@ The API starts APScheduler (scrape 2x/day at 08:00 and 18:00, inbox poll every
    has placeholder names like `Co` (`backend/app/services/importer.py:49`), and
    validates every address (syntax + MX) before storing it.
    Already-imported emails are skipped, so re-running the import is safe.
+   The `domain` column matters twice: it also powers ATS discovery in the
+   scraper (step 6).
 4. **Review your profile** on the **Settings** page (CTC, notice period,
    phone, portfolio). Every email template reads it.
-5. **Scrape and score once** so account A has jobs to work with:
+5. **Scrape and score once** so account A has jobs to work with. The fastest
+   path is the **Scraper** page (details in the next section):
    ```bash
-   curl -X POST localhost:8000/scrape/run
-   curl -X POST localhost:8000/jobs/profiles/build   # extract resume profiles (LLM)
-   curl -X POST localhost:8000/jobs/score            # score pending jobs
+   curl -X POST localhost:8000/scrape/run          # background run, returns run id
+   curl -X POST localhost:8000/jobs/profiles/build  # extract resume profiles (LLM)
+   curl -X POST localhost:8000/jobs/score           # score pending jobs
    ```
    Then shortlist the good ones on the **Jobs** page and pick Resume A or B
    per job.
+6. **Discover your company job boards** (once, then refresh occasionally):
+   ```bash
+   curl -X POST "localhost:8000/scrape/sources/refresh?limit=25"
+   ```
+   This probes each imported company's domain for a Greenhouse / Lever /
+   Ashby / Workday / ... board or a career page and registers the ones it
+   finds as sources. It is the same thing as the **Discover new sources**
+   button on the Scraper page.
+
+### The Scraper control center (`/scraper`)
+
+This is the one page that feeds everything else. Open
+**http://localhost:3000/scraper**.
+
+| What you see | What it does |
+|---|---|
+| **Last run** | Status of the most recent scrape, how many jobs it found and inserted, and when it ended. |
+| **Sources** | `enabled/total` known job boards. |
+| **Jobs scraped** | Total jobs in the database, how many are still `new`, how many arrived today. |
+| **Failed runs** | How many scrape runs have failed overall. |
+| **Scrape actions** | `Scrape everything`, `Scrape portals only`, `Scrape company sources`, `Discover new sources`. |
+| **Match and score** | `Build profiles` (LLM, once per resume) and `Score new jobs` (up to 20 pending jobs per click). |
+| **Company sources** | Every registered board: provider, last status, last error, jobs found/inserted, On/Off toggle and a delete button. |
+| **Run history** | Every run: id, time, trigger (`manual` / `scheduler`), status, found, inserted, duration. |
+
+The page auto-refreshes every 5 seconds, so a long run updates live.
+
+**How a scrape works**
+
+- *Portals* (`scraping.portals.enabled`) — Indeed/Naukri via JobSpy, using the
+  `search_profiles` in `config.yaml`.
+- *Company sources* (`scraping.company_sources.enabled`) — every enabled ATS
+  board and career page. They are fetched in round-robin order (never-run
+  first, then least recently run), capped at `max_per_run` per run.
+- Each source is isolated: one board returning 404 or timing out is recorded
+  as a source error and the rest of the run continues.
+- Runs are serialized by a process-wide lock. A second scrape request while
+  one is running returns `409`.
+
+**Why this matters for coverage**
+
+Job portals only show a fraction of a company's openings and duplicate heavily
+across sites. ATS boards are the source of truth for most large companies —
+one Greenhouse board for Figma returned 153 postings versus a handful of
+Indeed hits. Discovery links each source to the imported company, so scraped
+roles can be matched to the HR contact from your sheet.
+
+**Recommended rhythm**
+
+- **Every day**: `Scrape everything` → `Score new jobs` → review `/jobs`.
+- **Once a week**: `Discover new sources` (it probes 25 companies per call —
+  click it a few times, or raise `scraping.company_sources.discovery_limit`).
+- **Always**: if a board shows a red error, turn it **Off**. If the board is
+  simply not a job board, delete it with the trash icon.
 
 ### Every day (10 minutes)
 
@@ -139,14 +200,21 @@ schedule with `DRY_RUN=true` and then flip to live.
 | Task | UI | API |
 |---|---|---|
 | See everything at a glance | Dashboard | `GET /overview` |
+| Scrape jobs (portals + boards) | Scraper → Scrape now | `POST /scrape/run` |
+| Scrape portals only | Scraper → Scrape portals only | `POST /scrape/run?sources=false` |
+| Scrape company boards only | Scraper → Scrape company sources | `POST /scrape/run?portals=false` |
+| Discover new job boards | Scraper → Discover new sources | `POST /scrape/sources/refresh` |
+| See / toggle job boards | Scraper → Company sources | `GET /scrape/sources`, `PATCH /scrape/sources/{id}` |
+| Remove a job board | Scraper → trash icon | `DELETE /scrape/sources/{id}` |
+| See scrape history | Scraper → Run history | `GET /scrape/runs`, `GET /scrape/status` |
+| Build resume profiles | Scraper → Build profiles | `POST /jobs/profiles/build` |
+| Score new jobs | Scraper → Score new jobs | `POST /jobs/score` |
 | Build today's queue | Today → Build queue | `POST /queue/build` |
 | Send | Today → Start today's run | `POST /runs/start` |
 | Stop | Today → Stop | `POST /runs/stop` |
 | Review companies | Companies | `GET /companies`, `GET /companies/summary` |
 | Review sends / replies | Log → Poll inbox | `POST /tracker/poll` |
 | Follow-ups | Log → Enqueue follow-ups | `POST /tracker/followups` |
-| Scrape jobs | — | `POST /scrape/run` |
-| Rescore jobs | — | `POST /jobs/score` |
 
 ---
 
@@ -155,6 +223,7 @@ schedule with `DRY_RUN=true` and then flip to live.
 | Page | What it is for |
 |---|---|
 | **Dashboard** | The landing page. One screen with the numbers that matter: sent today, company coverage, reply/bounce rate, shortlisted jobs, daily capacity per account, a 14-day outreach pace chart, both funnels, recent activity, and prioritised next actions with CTAs. |
+| **Scraper** | The job-hunting control center: trigger scrapes (portals and/or company ATS boards), discover new boards, build resume profiles, score new jobs, toggle/delete sources, and read run history. |
 | **Jobs** | Scraped jobs with score, reason, matched keywords. Shortlist / ignore, pick Resume A or B, open the posting. |
 | **Today** | The daily driver: build the queue, preview it, skip rows, start/stop the run, watch account state. |
 | **Companies** | Every company from the imported sheet with contact counts, sent/replied/bounced counts, emails today, last contacted date. Filter by `never` / `today` / `ever`. |
@@ -162,7 +231,7 @@ schedule with `DRY_RUN=true` and then flip to live.
 | **Templates** | Edit email subject/body, see the variable list, render a live preview against a real job or contact. |
 | **Accounts** | Pause/resume an account, set a daily cap override, see sent totals. |
 | **Log** | Every email ever queued: account, kind, status, error, sent time. Poll the inbox and enqueue follow-ups. |
-| **Settings** | Edit `config.yaml` sections live (profile, matching, sending, accounts, queue, search profiles, LinkedIn). |
+| **Settings** | Edit `config.yaml` sections live (profile, matching, sending, accounts, queue, search profiles, LinkedIn, scraping). |
 
 Jobs, Contacts, Companies and Log are built on a shared TanStack Table
 component (`web/components/ui/data-table.tsx`): sortable columns, a search box
@@ -210,6 +279,21 @@ page at runtime (overrides are stored in the DB).
 - `queue` — daily caps, per-company limits, the `sheet_campaign` block, and
   the `allowed_contact_emails` safety allowlist.
 - `search_profiles` / `linkedin` — what to scrape and where.
+- `scraping` — portals on/off, company-source on/off, how many boards per
+  run, how many companies to probe during discovery, the ATS provider list,
+  the career paths to try, and request delay / timeout.
+
+```yaml
+scraping:
+  portals:
+    enabled: true
+  company_sources:
+    enabled: true
+    max_per_run: 40        # boards fetched per scrape run
+    discovery_limit: 25    # companies probed per "Discover new sources"
+  request_delay_seconds: 1
+  timeout_seconds: 12
+```
 
 `.env` holds only secrets and the DRY_RUN switch.
 
@@ -233,3 +317,22 @@ scripts/          one-off maintenance scripts (company-name repair)
 docs/             PLAN, HANDOFF, PROGRESS, DECISIONS, RUNBOOK, phases/
 data/             sqlite db, documents, imports, outbox (gitignored)
 ```
+
+## Job sources
+
+| Provider | Endpoint used | Notes |
+|---|---|---|
+| Greenhouse | `boards-api.greenhouse.io/v1/boards/{slug}/jobs?content=true` | Best coverage. |
+| Lever | `api.lever.co/v0/postings/{company}` | Empty board returns 0 jobs, not an error. |
+| Ashby | `api.ashbyhq.com/posting-api/job-board/{slug}` | |
+| Workday | `{host}/wday/cxs/{tenant}/{site}/jobs` | Needs the tenant/site path from the board URL. |
+| SmartRecruiters | `api.smartrecruiters.com/v1/companies/{slug}/postings` | |
+| Recruitee | `{slug}.recruitee.com/api/offers/` | |
+| Teamtailor | `{slug}.teamtailor.com/jobs.json` | |
+| Workable | `apply.workable.com/api/v3/accounts/{slug}/jobs` | |
+| Breezy | `{slug}.breezy.hr/json` | |
+| JazzHR | HTML fallback | Lowest confidence. |
+| Career pages | JSON-LD `JobPosting`, else anchor scraping | Works for any company site. |
+
+A board that returns 404 is recorded as a source error and skipped; it never
+aborts the run.

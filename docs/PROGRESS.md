@@ -69,3 +69,20 @@ Status legend: [ ] todo · [~] in progress · [x] done · [!] blocked
 - [x] Shared TanStack Table for Jobs / Contacts / Companies / Log - 2026-12-15
 - [x] Dashboard page: KPIs, 14-day pace chart, funnels, capacity, recent activity, prioritised next actions - 2026-12-15
 - [x] `GET /overview` aggregates everything the dashboard shows in one call - 2026-12-15
+
+## Phase 9: Scraper control center
+- [x] ATS / career-page discovery and fetching (`backend/app/services/job_sources.py`): Greenhouse, Lever, Ashby, Workday, SmartRecruiters, Recruitee, Personio, Teamtailor, Workable, Jobvite, Breezy, JazzHR + JSON-LD career pages - 2026-12-16
+- [x] `scrape_sources` / `scrape_runs` tables + idempotent migration `b2c7d1e4f908` - 2026-12-16
+- [x] `Job.scrape_source_id` FK so every scraped job knows its board - 2026-12-16
+- [x] Scraper service rewrite: per-source error isolation, round-robin source order, run records, status counters - 2026-12-16
+- [x] Scrape API: `GET /scrape/status|runs|sources`, `PATCH|DELETE /scrape/sources/{id}`, `POST /scrape/sources/refresh|import`, `POST /scrape/run` (background, 409 when busy), `POST /scrape/run/sync` - 2026-12-16
+- [x] `config.yaml -> scraping` block (portals, company sources, discovery limit, ATS list, career paths, delay/timeout) - 2026-12-16
+- [x] Scheduler records scheduled scrapes as `ScrapeRun(trigger="scheduler")` and skips when one is already running - 2026-12-16
+- [x] Scraper dashboard page (`/scraper`): stat cards, actions, sources table with on/off + delete, run history - 2026-12-16
+- [x] Frontend API helpers and types for the scraper (`web/lib/api.ts`) - 2026-12-16
+- [x] Nav + Dashboard quick action + Settings `scraping` section - 2026-12-16
+- [x] Tests: `backend/tests/test_scrape_sources.py` (13 tests) - 2026-12-16
+- [x] Live verification: Greenhouse boards for Razorpay (24) and Figma (153) inserted 173 jobs with `scrape_source_id` set - 2026-12-16
+- [x] Docs synced: README, RUNBOOK, PROGRESS, DECISIONS, phase-8/phase-9 notes - 2026-12-16
+- [ ] Playwright/Crawl4AI for JS-rendered career pages (deferred; optional)
+- [ ] Extract CTC from job descriptions into `Job.salary_min/salary_max` (salary gate still inert)

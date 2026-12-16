@@ -5,7 +5,7 @@ import { useEffect, useState } from "react";
 import { api } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 
-const EDITABLE_KEYS = ["profile", "matching", "sending", "accounts", "queue", "search_profiles", "linkedin"];
+const EDITABLE_KEYS = ["profile", "matching", "sending", "accounts", "queue", "search_profiles", "linkedin", "scraping"];
 
 export default function SettingsPage() {
   const qc = useQueryClient();

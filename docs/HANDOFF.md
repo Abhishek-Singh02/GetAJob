@@ -1,88 +1,128 @@
 # Handoff
-Last updated: 2026-12-15 by opencode
+Last updated: 2026-12-16 by opencode
 
 ## Status
-- Current phase: 6/7 steady state. Phases 1-5 complete and the real-send gate has passed.
-- Live sending is ENABLED (`DRY_RUN=false`) but gated by a recipient allowlist.
-- 49 backend tests passing, lint clean, Next.js build clean (9 routes).
+- Current phase: 9 (Scraper control center) — code complete and verified.
+- Phases 1-8 complete. Live sending is ENABLED (`DRY_RUN=false`) but gated by
+  a recipient allowlist.
+- 78 backend tests passing, lint clean, Next.js build clean.
+- The scraper is **ready to use**: Greenhouse/Lever/Ashby boards and generic
+  career pages are read directly, the `/scraper` page drives everything, and a
+  live run inserted 173 real jobs from two Greenhouse boards.
 
 ## What changed most recently
-1. **Models fixed.** `LLM_MODEL_FAST=auto/minimax`, `LLM_MODEL_SMART=gemini/gemini-3.1-flash-lite`.
-   The old value `nvidia/minimaxai/minimax-m3.1-flash` is not a valid OmniRoute model id
-   (401: no active credentials for provider `minimaxai`).
-   - `auto/minimax`: 3/3 correct A/B routing, correct role families, 2-7s. Best pick.
-   - `gemini/gemini-3.1-flash-lite`: reliable, slightly slower.
-   - `groq/openai/gpt-oss-120b` / `20b`: **fail** the strict `Literal["A","B"]` tool schema
-     ("Tool call validation failed"). Do not use for structured scoring.
-   - `auto/best-free`: 503 (combo retry limit exhausted when groq fails first).
-   - `opencode/minimax-m3`: 403 model access disabled; `oc/minimax-m3`: 402 needs an OpenCode key.
-2. **Matcher wired up.** `extract_profile_from_pdf` and `process_job` had no callers and
-   `Document.profile_json` stayed null, so every job was ignored. Added
-   `POST /jobs/profiles/build` and `POST /jobs/score`; profiles now extract in 5-10s each.
-3. **New gates** (`config.yaml -> matching`): location (Pune/remote/MH region), role family
-   (frontend/backend/fullstack/senior), salary band. On the 54 scraped jobs: 2 shortlisted,
-   2 scored below threshold, 50 filtered out.
-4. **Professional templates** (`backend/app/services/default_templates.py`): application,
-   outreach and follow-up bodies with role, location, 18-20 LPA expectation, immediate
-   availability, portfolio/LinkedIn/GitHub/phone. Seeded as 6 templates on startup.
-5. **Candidate profile block** in `config.yaml -> profile` (editable via Settings).
-6. **Recipient allowlist** `config.yaml -> queue.allowed_contact_emails`.
-
-## Incident (2026-12-15): 8 unintended live sends
-While running the self-send test, `build_queue` pulled account B's outreach path from the
-full 2191-contact sheet and **8 emails went live to real HR contacts** (Sourcefuse, Perennial
-Systems, IBHubs, Estuate, Colruyt, Elsner, Windmill, Pixis). Three bounced.
-
-Containment and fix:
-- `DRY_RUN` was immediately set back to `true`; all 8 addresses are now in the suppression list.
-- `queue.allowed_contact_emails` now blocks every non-listed recipient in both queue paths
-  (verified: 2176 blocked, only the allowlisted address queued).
-- `DRY_RUN=false` was restored only after the allowlist was verified end to end.
-
-**Do not clear `allowed_contact_emails` without changing `DRY_RUN=true` first.**
+1. **Scraper control center** (`web/app/scraper/page.tsx`, nav item "Scraper").
+   Stat cards (last run, sources enabled/total, jobs scraped, failed runs),
+   action buttons (scrape everything / portals only / company sources /
+   discover sources / build profiles / score jobs), a sources table with
+   on-off toggles and a delete button, and a run-history table. Auto-refreshes
+   every 5 seconds.
+2. **ATS + career-page reader** (`backend/app/services/job_sources.py`).
+   Greenhouse, Lever, Ashby, Workday, SmartRecruiters, Recruitee, Personio,
+   Teamtailor, Workable, Jobvite, Breezy, JazzHR, plus a JSON-LD
+   `JobPosting` fallback for plain career pages. No browser automation.
+3. **Scraper service rewrite** (`backend/app/services/scraper.py`):
+   per-source error isolation, round-robin source order (never-run first),
+   `ScrapeRun` records for manual and scheduled runs, status counters, and a
+   process-wide `_RUN_LOCK` so two scrapes never overlap.
+4. **Scrape API** (`backend/app/api/scrape.py`): `GET /scrape/status`,
+   `GET /scrape/runs`, `GET /scrape/sources`, `PATCH /scrape/sources/{id}`,
+   `DELETE /scrape/sources/{id}`, `POST /scrape/sources/refresh`,
+   `POST /scrape/sources/import`, `POST /scrape/run` (background, returns
+   409 if a run is active), `POST /scrape/run/sync` (legacy, portal-only).
+5. **New tables** (`scrape_sources`, `scrape_runs`) with migration
+   `b2c7d1e4f908` (idempotent, already applied to the live DB) and
+   `Job.scrape_source_id` FK so every job knows its board.
+6. **`config.yaml -> scraping`** block: portals on/off, company sources on/off,
+   `max_per_run: 40`, `discovery_limit: 25`, ATS provider list, career paths,
+   request delay and timeout. Editable from Settings.
+7. **Scheduler** now records scheduled scrapes as `ScrapeRun(trigger="scheduler")`
+   and skips a tick if a scrape is already running.
+8. **Dashboard** "no jobs" action item now links to `/scraper`; a
+   "Scrape new jobs" quick action was added.
+9. **Docs synced**: README, RUNBOOK, PROGRESS, DECISIONS, phase-8 notes.
 
 ## Next exact step
-1. Decide the campaign plan: the allowlist currently contains only Abhishek's two addresses,
-   so live sends go nowhere else. To contact the imported HR list, set
-   `DRY_RUN=true`, review the queue preview via `POST /queue/build`, then clear/extend the
-   allowlist and flip `DRY_RUN=false` in one deliberate step.
-2. Optional: extract CTC from job descriptions into `Job.salary_min/salary_max` (currently
-   always null, so the salary gate never fires) and store the source URL for the job link.
-3. Optional: `linkedin` scraping stays disabled (config `linkedin.enabled: false`).
+1. Commit and push the scraper work (nothing is committed yet — see Git state).
+2. Run discovery across the full company sheet so the sources table reflects
+   the whole imported list:
+   ```bash
+   curl -X POST "localhost:8000/scrape/sources/refresh?limit=200"
+   ```
+   (repeat or raise `scraping.company_sources.discovery_limit` until the
+   sheet is covered).
+3. Score the new jobs so they reach the Jobs page with a score:
+   ```bash
+   curl -X POST "localhost:8000/jobs/score?limit=100"
+   ```
+
+## In progress / half-done
+- Nothing half-done. The whole scraper feature is implemented, tested and
+  verified against the live database.
+
+## Git state
+- Branch: `main`
+- Last commit: `456157e docs: document dashboard metrics, libraries and daily workflow`
+- Uncommitted changes (all intentional, part of the scraper feature):
+  - modified: `backend/app/api/scrape.py`, `backend/app/models.py`,
+    `backend/app/services/overview.py`, `backend/app/services/scraper.py`,
+    `backend/app/workers/scheduler.py`, `backend/tests/test_scraper.py`,
+    `config.yaml`, `web/app/dashboard/page.tsx`, `web/app/layout.tsx`,
+    `web/app/settings/page.tsx`, `web/lib/api.ts`, `README.md`,
+    `docs/RUNBOOK.md`, `docs/PROGRESS.md`, `docs/DECISIONS.md`,
+    `docs/HANDOFF.md`
+  - new: `backend/alembic/versions/b2c7d1e4f908_add_scrape_sources_and_runs.py`,
+    `backend/app/services/job_sources.py`,
+    `backend/tests/test_scrape_sources.py`, `web/app/scraper/page.tsx`
 
 ## How to verify the current state
 ```bash
-make migrate
-make test          # expect: 49 passed
-make lint          # compileall + tsc --noEmit
-cd web && npx next build   # expect: 9 routes
+make migrate      # idempotent, safe to re-run
+make test         # expect: 78 passed
+make lint         # compileall + tsc --noEmit
+cd web && npx next build   # expect: 14 routes
 ```
-Live-send smoke test (own addresses only):
+Live scraper smoke test (read-only against job boards):
 ```bash
-export PYTHONPATH=$(pwd)
-curl -X POST localhost:8000/jobs/profiles/build
-curl -X POST localhost:8000/jobs/score
-curl -X POST localhost:8000/queue/build     # expect only allowlisted recipients
+curl "localhost:8000/scrape/status"
+curl -X POST "localhost:8000/scrape/run?portals=false&sources=true&max_sources=2"
+sleep 15 && curl "localhost:8000/scrape/runs?limit=1"
 ```
 
 ## Environment state
-- `.env`: OMNIROUTE_BASE_URL/API_KEY set; both Gmail app passwords set; `DRY_RUN=false`.
-- `config.yaml -> profile`: name, phone, email, location, portfolio, github, linkedin,
-  expected_ctc "18-20 LPA", notice_period "Immediately available (0 days)".
-- Database: `data/jobapply.db` - 2191 contacts imported, 54 jobs scraped and scored,
-  8 suppressions, 6 templates, 2 resume profiles cached.
+- `.env`: OMNIROUTE_BASE_URL/API_KEY set; both Gmail app passwords set;
+  `DRY_RUN=false`.
+- `config.yaml -> profile`: name, phone, email, location, portfolio, github,
+  linkedin, expected_ctc "18-20 LPA", notice_period "Immediately available (0 days)".
+- `config.yaml -> queue.allowed_contact_emails`: still only Abhishek's two
+  own addresses. Live sends go nowhere else.
+- Database `data/jobapply.db`: 228 jobs (173 from Greenhouse boards, 55 from
+  Indeed/Naukri), 1646 companies, 2193 contacts, 2 scrape sources
+  ("Razorpay (greenhouse)", "Figma (greenhouse)"), 2 scrape runs.
+- Backups of the pre-scraper database:
+  `/var/folders/9n/3lztnmss7m777f84f8ptp01h0000gp/T/opencode/jobapply.db.bak`
+  (`.bak2`, `.bak3` are later copies).
 
-## Known issues
-- `Job.salary_min/salary_max` are never populated by the scraper, so the CTC gate is inert.
-- `tracker.fetch_messages` reads the INBOX only; Gmail's sent folder is `[Gmail]/Sent Mail`
-  (a literal `"Sent"` folder does not exist on this account).
-- The account B outreach path is not scoped to shortlisted companies; it walks the whole
-  sheet. The allowlist is the only thing preventing broad sends - consider adding a
-  `preferred_companies_only` option for account B.
-- Next.js 14.2.35 has `npm audit` advisories fixed only in Next 15/16; accepted because the
-  app is localhost-only (see DECISIONS.md).
+## Known issues and blockers
+- `Job.salary_min/salary_max` are never populated by the scraper, so the CTC
+  gate in `matching` never fires.
+- `tracker.fetch_messages` reads the INBOX only; Gmail's sent folder is
+  `[Gmail]/Sent Mail` (a literal `"Sent"` folder does not exist on this account).
+- The account B outreach path is not scoped to shortlisted companies; it walks
+  the whole sheet. The allowlist is the only thing preventing broad sends -
+  consider adding a `preferred_companies_only` option for account B.
+- `sender.py` ramp cap counts all-time SENT rows as "sent today", so the
+  daily cap can be under-counted after a restart.
+- `queue.py::_campaign_config` takes an unused `company_order` argument.
+- `queue.sheet_campaign.enabled: false` - account B outreach stays off until
+  deliberately enabled.
+- Next.js 14.2.35 has `npm audit` advisories fixed only in Next 15/16; accepted
+  because the app is localhost-only (see DECISIONS.md).
 
 ## Questions waiting for Abhishek
-- Confirm the CTC line ("18-20 LPA INR") and the notice-period wording are acceptable in the
-  email body, or should they be softened / removed.
-- Confirm the role split: A = Senior Frontend (resume_a), B = Fullstack (resume_b).
+- Confirm the CTC line ("18-20 LPA") and the notice-period wording are
+  acceptable in the email body, or should they be softened / removed.
+- Confirm the role split: A = Senior Frontend (`resume_a`), B = Fullstack
+  (`resume_b`).
+- Should the scheduled scrape stay at 08:00/18:00, or should it run more
+  often now that company boards are cheap to fetch?

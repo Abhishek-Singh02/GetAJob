@@ -60,9 +60,23 @@ jobapply/
       db.py              # engine, session, WAL pragma
       models.py          # SQLAlchemy models
       schemas.py         # Pydantic models (API and LLM output)
-      api/               # routers: jobs, contacts, queue, runs, accounts, templates, settings, import
+      api/
+        jobs.py          # list, patch, profiles/build, score
+        contacts.py      # list, discover
+        companies.py     # list, summary
+        overview.py      # dashboard aggregate
+        queue.py         # build today's queue
+        runs.py          # start, stop, current
+        accounts.py      # pause/resume, caps
+        templates.py     # CRUD, preview
+        settings.py      # config overrides
+        imports.py       # HR sheet import
+        scrape.py        # status, runs, sources, run
+        stats.py         # sent/replied/bounced
+        tracker.py       # poll, followups
       services/
-        scraper.py       # JobSpy wrapper, normalize, dedupe
+        scraper.py       # JobSpy wrapper + ATS/career-page orchestration
+        job_sources.py   # ATS detection, discovery and per-provider fetchers
         matcher.py       # prefilter and LLM scoring
         resolver.py      # company to contact matching
         importer.py      # CSV/XLSX import of HR sheet
@@ -115,6 +129,17 @@ search_profiles:
 linkedin:
   enabled: false
   results_wanted: 20
+scraping:
+  portals:
+    enabled: true
+  company_sources:
+    enabled: true
+    max_per_run: 40
+    discovery_limit: 25
+  ats_providers: [greenhouse, lever, ashby, smartrecruiters, workday, recruitee, personio, teamtailor, workable, jazzhr, breezy]
+  career_paths: [/careers, /careers/jobs, /jobs, /join-us, /open-positions, /vacancies]
+  request_delay_seconds: 1
+  timeout_seconds: 12
 matching:
   prefilter_min_keyword_hits: 2
   min_score_to_queue: 70
@@ -144,7 +169,7 @@ All tables have `id`, `created_at`, `updated_at`.
 
 | Table | Key columns |
 | --- | --- |
-| `jobs` | `source`, `job_url` (UNIQUE), `dedupe_hash` (UNIQUE: normalized title+company+location), `title`, `company_name`, `company_id` (nullable FK), `location`, `is_remote`, `description`, `date_posted`, `salary_min/max`, `emails_found`, `keyword_hits`, `score`, `score_reason`, `matched_keywords` (JSON), `role_family`, `resume_choice` (A/B), `status` (new, scored, shortlisted, queued, applied, replied, rejected, ignored) |
+| `jobs` | `source`, `scrape_source_id` (nullable FK to `scrape_sources`), `job_url` (UNIQUE), `dedupe_hash` (UNIQUE: normalized title+company+location), `title`, `company_name`, `company_id` (nullable FK), `location`, `is_remote`, `description`, `date_posted`, `salary_min/max`, `emails_found`, `keyword_hits`, `score`, `score_reason`, `matched_keywords` (JSON), `role_family`, `resume_choice` (A/B), `status` (new, scored, shortlisted, queued, applied, replied, rejected, ignored) |
 | `companies` | `name`, `normalized_name` (UNIQUE), `domain`, `notes` |
 | `contacts` | `company_id`, `name`, `email` (UNIQUE, lowercase), `role_title`, `email_valid`, `mx_ok`, `is_role_address`, `source` (sheet, job\_post, manual), `assigned_account` (A/B, set at first send, never changed), `status` (new, queued, sent, replied, bounced, suppressed) |
 | `accounts` | `label` (A/B), `address`, `role`, `sent_total`, `started_on`, `paused` (bool), `paused_reason`, `daily_cap_override` |
@@ -154,18 +179,39 @@ All tables have `id`, `created_at`, `updated_at`.
 | `runs` | `started_at`, `ended_at`, `status` (running, stopping, stopped, completed, paused), `sent_count`, `failed_count`, `pause_reason` |
 | `suppressions` | `email`, `reason` (unsubscribe, bounce, manual) |
 | `settings` | key/value overrides of `config.yaml` |
+| `scrape_sources` | `kind` (portal/ats/career_page), `provider`, `name` (UNIQUE), `url`, `company_id`, `enabled`, `status`, `last_run_at`, `last_status`, `last_error`, `last_inserted`, `total_inserted`, `jobs_found` |
+| `scrape_runs` | `started_at`, `ended_at`, `status` (running/completed/failed), `trigger` (manual/scheduler), `inserted`, `found`, `sources_ok`, `sources_failed`, `duration_seconds`, `detail` (JSON), `error` |
 
 The UNIQUE (`contact_id`, `kind`) constraint is what makes double-sending impossible, even after a crash.
 
 ## 7. Components
 
-### 7.1 Scraper (`services/scraper.py`)
+### 7.1 Scraper (`services/scraper.py`, `services/job_sources.py`)
 
+Two kinds of source feed the same `jobs` table and the same dedupe hash.
+
+**Portals (JobSpy):**
 - For each search profile, term and location, call JobSpy `scrape_jobs` with the configured sites. Wrap each site call in try/except so one site failing never stops the run.
 - Normalize columns to the `jobs` schema. Compute `dedupe_hash`. Insert with `ON CONFLICT DO NOTHING` on `job_url` and `dedupe_hash`.
 - Sleep a random 3-8 seconds between searches. Cap total results per run.
 - LinkedIn only if `linkedin.enabled` is true, with a small result cap, because it throttles quickly and its terms discourage scraping.
 - Runs on a schedule (default twice a day) and via a "Scrape now" button.
+
+**Company sources (ATS boards and career pages):**
+- Discovery starts from the imported contact sheet's `domain` column: probe
+  common career paths, extract ATS links from the HTML, and register each
+  board found as a `scrape_source` linked to its company.
+- Fetchers read each ATS's public JSON endpoint (Greenhouse, Lever, Ashby,
+  Workday, SmartRecruiters, Recruitee, Personio, Teamtailor, Workable,
+  Jobvite, Breezy, JazzHR). Generic career pages are read from JSON-LD
+  `JobPosting` markup, with an anchor fallback.
+- Every source is fetched in isolation: a board that 404s or times out is
+  recorded as a source error and the run continues.
+- Sources are fetched in round-robin order (never-run first, then least
+  recently run), capped by `scraping.company_sources.max_per_run`.
+- Each stored job carries `scrape_source_id` so a bad board can be identified
+  and disabled.
+- A process-wide lock keeps two scrapes from overlapping.
 
 ### 7.2 Matcher (`services/matcher.py`)
 
@@ -243,7 +289,16 @@ One follow-up after `followup_after_days` days with no reply, from the same acco
 | --- | --- | --- |
 | GET | `/jobs` | Filter by status, score, source, company, date |
 | PATCH | `/jobs/{id}` | Shortlist, ignore, change resume choice |
-| POST | `/scrape/run` | Trigger a scrape now |
+| POST | `/jobs/profiles/build` | Extract resume profiles from the PDFs |
+| POST | `/jobs/score` | Score pending jobs against the profiles |
+| POST | `/scrape/run` | Trigger a scrape (background; `portals` / `sources` / `max_sources` query params) |
+| GET | `/scrape/status` | Scraper counters and active run |
+| GET | `/scrape/runs` | Scrape run history |
+| GET | `/scrape/sources` | List job boards and career pages |
+| PATCH | `/scrape/sources/{id}` | Enable, disable, rename or edit a source |
+| DELETE | `/scrape/sources/{id}` | Remove a source (already-scraped jobs are kept) |
+| POST | `/scrape/sources/refresh` | Discover ATS boards from imported company domains |
+| POST | `/scrape/sources/import` | Register sources from an explicit list |
 | POST | `/import/contacts` | Upload and map HR sheet |
 | GET | `/contacts` | List with status filters |
 | POST | `/queue/build` | Build today's queue (returns preview) |
@@ -255,16 +310,23 @@ One follow-up after `followup_after_days` days with no reply, from the same acco
 | GET/POST/PATCH | `/templates` | Manage templates, preview render |
 | GET/PATCH | `/settings` | Config overrides |
 | GET | `/stats` | Sent, replied, bounced, per day |
+| GET | `/overview` | Dashboard aggregate (KPIs, funnels, actions) |
 
 ## 10. Dashboard pages
 
-1. **Jobs:** table with score, reason, company, source, status, quick actions, and a detail drawer (description, matched keywords, attached contact).
-2. **Today:** queue preview, big "Start today's run" and "Stop" buttons, live progress, per-account cap meters.
-3. **Contacts:** imported sheet with validity, status and assigned account.
-4. **Templates:** editor with live preview and variable list.
-5. **Accounts:** both Gmail accounts, caps, pause state and reason, last IMAP check.
-6. **Log:** every email with status and errors, plus replies and bounces.
-7. **Settings:** search profiles, caps, window, delays.
+1. **Dashboard:** one aggregated screen — KPIs, 14-day pace chart, funnels,
+   capacity per account, recent activity, prioritised next actions with CTAs.
+2. **Scraper:** the job-hunting control center — trigger scrapes, discover new
+   ATS boards, build resume profiles, score new jobs, enable/disable/delete
+   sources, read run history.
+3. **Jobs:** table with score, reason, company, source, status, quick actions, and a detail drawer (description, matched keywords, attached contact).
+4. **Today:** queue preview, big "Start today's run" and "Stop" buttons, live progress, per-account cap meters.
+5. **Contacts:** imported sheet with validity, status and assigned account.
+6. **Templates:** editor with live preview and variable list.
+7. **Accounts:** both Gmail accounts, caps, pause state and reason, last IMAP check.
+8. **Log:** every email with status and errors, plus replies and bounces.
+9. **Settings:** search profiles, caps, window, delays, scraping options.
+10. **Companies:** imported sheet with per-company campaign state.
 
 ## 11. Build phases and acceptance criteria
 
@@ -281,6 +343,20 @@ One follow-up after `followup_after_days` days with no reply, from the same acco
 **Phase 6: Tracker and follow-ups.** IMAP polling for bounces, replies and opt-outs; optional follow-ups. Acceptance: a test bounce and a test reply are detected and update statuses; suppressions are honored by the queue builder.
 
 **Phase 7 (optional): Career-page finder.** Playwright or Crawl4AI to find HR emails or application pages for companies with no contact.
+
+**Phase 8: Companies view and dashboard.** `GET /companies` + a Companies
+page, and a Dashboard page fed by one aggregated `GET /overview` endpoint
+(KPIs, 14-day pace chart, funnels, capacity, recent activity, prioritised next
+actions with CTAs).
+
+**Phase 9: Scraper control center.** Go beyond Indeed/Naukri: read company ATS
+boards (Greenhouse, Lever, Ashby, Workday, SmartRecruiters, Recruitee,
+Personio, Teamtailor, Workable, Jobvite, Breezy, JazzHR) and generic career
+pages through their public JSON endpoints or JSON-LD markup. Acceptance: a
+`/scraper` page triggers scrapes (portals and/or company sources), discovers
+new boards from the imported sheet's domains, shows per-source status and run
+history, and scraped jobs carry their `scrape_source_id`. One failing board
+must not abort a run, and two scrapes must never overlap.
 
 ## 12. Testing
 

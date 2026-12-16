@@ -82,3 +82,50 @@
   counters. Each action is derived from a real condition (paused account,
   bounce rate over threshold, queue built but unsent, jobs awaiting scoring,
   campaign off, allowlist active) and links to the page that resolves it.
+
+- [2026-12-16] Job sources are split into two kinds in one pipeline: `portals`
+  (Indeed/Naukri via JobSpy, unchanged) and `company_sources` (ATS boards and
+  career pages). Both write into the same `jobs` table and the same dedupe
+  hash, so a job found on Indeed and on the company's Greenhouse board is
+  stored once.
+- [2026-12-16] ATS boards are read through their public JSON endpoints with
+  `httpx` instead of a browser. Greenhouse, Lever, Ashby, Workday,
+  SmartRecruiters, Recruitee, Personio, Teamtailor, Workable and Breezy all
+  expose a stable public API; a generic fallback reads JSON-LD `JobPosting`
+  markup from any career page. This keeps discovery cheap and fast enough to
+  run against every imported company. Playwright remains an optional upgrade
+  for JS-rendered pages.
+- [2026-12-16] Source discovery starts from the imported contact sheet's
+  `domain` column rather than from a separate company list. The sheet already
+  holds ~1.6k companies with domains, and the same domains are what ATS
+  discovery needs, so no new data entry is required.
+- [2026-12-16] A scrape is recorded as a `ScrapeRun` row and executes in the
+  background. `POST /scrape/run` returns the run id immediately and the UI
+  polls `GET /scrape/status`; a synchronous endpoint would block the browser
+  for the length of a full run. A process-wide lock keeps two runs from
+  overlapping (a second request gets `409`).
+- [2026-12-16] Each source is fetched in isolation. A board that 404s or times
+  out is stored as a source error and the run continues, mirroring the
+  per-site isolation JobSpy already had for Indeed/Naukri. Failing loudly per
+  source (rather than silently returning zero jobs) is what makes the sources
+  table on the Scraper page useful.
+- [2026-12-16] `Job.scrape_source_id` records which board a job came from.
+  Without it there is no way to tell a bad board from a good one, and the
+  `sources` table cannot be trusted as a list of working job feeds.
+- [2026-12-16] Sources are disabled rather than deleted by default; the
+  Scraper page offers a delete button for boards that are not job feeds at
+  all. `DELETE /scrape/sources/{id}` keeps jobs already scraped from that
+  source.
+- [2026-12-16] The migration `b2c7d1e4f908` is written to be idempotent
+  (inspector-guarded table/column/index creation) because SQLite cannot
+  `ALTER TABLE ... ADD CONSTRAINT` and the API process may have already
+  created the tables before Alembic ran. This makes `make migrate` safe to
+  re-run at any time.
+- [2026-12-16] The scheduled scrape (08:00 and 18:00) now records a
+  `ScrapeRun` with `trigger="scheduler"` and honours the `scraping` config
+  block, so the run history shows manual and scheduled runs side by side and
+  the same configuration drives both paths.
+- [2026-12-16] The Scraper page also owns "Build profiles" and "Score new
+  jobs". Scoring is part of the job-hunting loop and having it on one page
+  removes the two-step curl dance from the README while keeping the same API
+  endpoints (`POST /jobs/profiles/build`, `POST /jobs/score`).

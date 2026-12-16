@@ -10,6 +10,7 @@ export const metadata: Metadata = {
 
 const nav = [
   { href: "/dashboard", label: "Dashboard" },
+  { href: "/scraper", label: "Scraper" },
   { href: "/jobs", label: "Jobs" },
   { href: "/today", label: "Today" },
   { href: "/companies", label: "Companies" },

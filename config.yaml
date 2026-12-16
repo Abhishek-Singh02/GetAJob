@@ -11,6 +11,43 @@ linkedin:
   enabled: false
   results_wanted: 20
 
+# Where and how the scraper pulls jobs from.
+scraping:
+  # Classic job portals scraped through JobSpy (see search_profiles above).
+  portals:
+    enabled: true
+  # ATS boards and company career pages discovered from the imported companies.
+  company_sources:
+    enabled: true
+    # Max company sources fetched per run (round-robin, least recently run first).
+    max_per_run: 40
+    # Max companies probed when refreshing sources.
+    discovery_limit: 25
+  # ATS providers we know how to read.
+  ats_providers:
+    - greenhouse
+    - lever
+    - ashby
+    - smartrecruiters
+    - workday
+    - recruitee
+    - personio
+    - teamtailor
+    - workable
+    - jazzhr
+    - breezy
+  # Paths probed on a company domain when no ATS link is found.
+  career_paths:
+    - /careers
+    - /careers/jobs
+    - /jobs
+    - /join-us
+    - /open-positions
+    - /vacancies
+  # Politeness knobs.
+  request_delay_seconds: 1
+  timeout_seconds: 12
+
 matching:
   prefilter_min_keyword_hits: 2
   min_score_to_queue: 70

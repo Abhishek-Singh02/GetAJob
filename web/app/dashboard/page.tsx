@@ -10,6 +10,7 @@ import {
   CheckCircle2,
   Clock,
   Flame,
+  Globe,
   Mail,
   MailCheck,
   Send,
@@ -322,6 +323,12 @@ function Dashboard({ data }: { data: Overview }) {
               icon={<Sparkles className="h-4 w-4" />}
             />
             <div className="space-y-2">
+              <QuickAction
+                href="/scraper"
+                icon={<Globe className="h-4 w-4" />}
+                label="Scrape new jobs"
+                detail={`${data.jobs.total} jobs in the pipeline`}
+              />
               <QuickAction
                 href="/today"
                 icon={<Send className="h-4 w-4" />}
