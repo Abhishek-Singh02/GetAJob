@@ -1,7 +1,7 @@
 "use client";
 
 import { ColumnDef } from "@tanstack/react-table";
-import { keepPreviousData, useMutation, useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 import { api, Contact } from "@/lib/api";
 import { Badge, statusColor } from "@/components/ui/badge";
@@ -11,6 +11,7 @@ import { DataTable } from "@/components/ui/data-table";
 const PAGE_SIZE = 100;
 
 export default function ContactsPage() {
+  const qc = useQueryClient();
   const [status, setStatus] = useState("");
   const [validOnly, setValidOnly] = useState(false);
   const [company, setCompany] = useState("");
@@ -18,6 +19,9 @@ export default function ContactsPage() {
 
   const validate = useMutation({
     mutationFn: api.validateContacts,
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["contacts"] });
+    },
   });
 
   const { data, isLoading, error } = useQuery({

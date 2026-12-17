@@ -2,7 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 
 from backend.app.api.deps import get_db
-from backend.app.models import Company, Contact, ContactStatus
+from backend.app.models import Company, Contact, ContactStatus, Suppression
 from backend.app.schemas import ContactOut
 from backend.app.services import career_pages, resolver
 from backend.app.services.timeutil import now_local
@@ -104,10 +104,20 @@ def validate_contacts(
         query = query.filter((Contact.validated_at.is_(None)) | (Contact.email_valid.is_(None)))
     contacts = query.order_by(Contact.id.asc()).limit(limit).all()
 
+    suppressed = {
+        row.email.lower()
+        for row in db.query(Suppression.email).all()
+    }
+
     validated = 0
     invalid = 0
     for contact in contacts:
         is_valid, mx_ok, _error = resolver.validate_email_address(contact.email)
+        # A hard bounce or unsubscribe means this mailbox is gone, regardless of
+        # what syntax/MX say. Keep it flagged invalid so the queue never retries it.
+        if contact.email.lower() in suppressed:
+            is_valid = False
+            mx_ok = False
         contact.email_valid = is_valid
         contact.mx_ok = mx_ok
         contact.is_role_address = contact.email.split("@")[0].lower() in {

@@ -3,7 +3,7 @@ from fastapi.testclient import TestClient
 
 from backend.app.db import Base, engine, SessionLocal
 from backend.app.main import app
-from backend.app.models import Company, Contact, ContactStatus
+from backend.app.models import Company, Contact, ContactStatus, Suppression
 
 
 @pytest.fixture(autouse=True)
@@ -85,6 +85,29 @@ def test_validate_contacts_marks_invalid(client, seeded):
         good = db.query(Contact).filter(Contact.email == "priya@acme.com").first()
         assert good.email_valid is True
         assert good.validated_at is not None
+    finally:
+        db.close()
+
+
+def test_validate_marks_bounced_contact_invalid(client, seeded):
+    db = SessionLocal()
+    try:
+        db.add(Suppression(email="priya@acme.com", reason="bounce"))
+        db.commit()
+    finally:
+        db.close()
+
+    r = client.post("/contacts/validate", params={"unvalidated_only": "true", "limit": 10})
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["invalid"] >= 1
+
+    db = SessionLocal()
+    try:
+        bounced = db.query(Contact).filter(Contact.email == "priya@acme.com").first()
+        assert bounced.email_valid is False
+        assert bounced.mx_ok is False
+        assert bounced.validated_at is not None
     finally:
         db.close()
 
