@@ -61,7 +61,8 @@ make lint         # python compileall + tsc --noEmit
 5. Check the account cards; resume a paused account on `/accounts` if needed.
 6. **Build queue** -> read the preview -> **Skip** anything unwanted.
 7. **Start today's run**. The sender sends one email every 2-5 min inside the
-   `sending.window` (default 10:00-17:30 IST, Mon-Fri).
+   `sending.window` (default 10:00-17:30 IST, Mon-Fri). While running, `/today`
+   shows the time of the next send under the run card.
 8. **Stop** halts after the current message.
 9. Review `/companies` (who was contacted today) and `/log` (status, errors).
 
@@ -171,6 +172,31 @@ default.
 - Never commit `.env`, `data/`, or `web/.env.local` (in `.gitignore`).
 - Scraping is read-only against job boards. Disable a board that errors
   instead of retrying it forever.
+
+## Email validation
+Every stored contact carries `email_valid` (syntax OK), `mx_ok` (MX record
+exists for the domain), `is_role_address` (admin/support/info/etc.) and
+`validated_at` (last time it was checked). On-demand:
+
+```bash
+# Validate every contact (takes ~2s each, rate-limited by DNS cache)
+curl -X POST "localhost:8000/contacts/validate"
+
+# Validate only contacts never validated (or re-validating after a DNS change)
+curl -X POST "localhost:8000/contacts/validate?unvalidated_only=true"
+```
+
+The queue now skips any contact with `email_valid = false` in both the
+account-A (application) and account-B (outreach) paths. Contacts with no MX
+record (`mx_ok = false`) are still queued but flagged - catch-all domains
+accept everything, so MX is only a first filter; bounce suppression is the
+real safety net (tracker marks `BOUNCED` and suppresses that contact going forward).
+
+```bash
+# See which contacts are invalid (so you can fix or drop them)
+curl "localhost:8000/contacts?valid=false"
+```
+
 
 ## Reset a stuck state
 - If a run looks stuck: `POST /runs/stop`. Emails left in `sending` (from a hard

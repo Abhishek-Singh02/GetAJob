@@ -40,6 +40,7 @@ export type Contact = {
   email_valid: boolean;
   mx_ok: boolean;
   is_role_address: boolean;
+  validated_at: string | null;
   source: string | null;
   assigned_account: string | null;
   status: string;
@@ -210,6 +211,7 @@ export type QueueItem = {
   kind: string;
   subject: string;
   body: string;
+  scheduled_for: string | null;
 };
 
 export type QueueAccountSummary = {
@@ -233,6 +235,7 @@ export type QueueSummary = {
   linked_jobs: number;
   accounts: Record<string, QueueAccountSummary>;
   notes: string[];
+  next_send_at: string | null;
 };
 
 export type QueueBuildResult = {
@@ -359,6 +362,17 @@ export const api = {
     });
     const q = qs.toString();
     return request<Contact[]>(`/contacts${q ? `?${q}` : ""}`);
+  },
+
+  validateContacts: (params?: { unvalidated_only?: boolean; limit?: number }) => {
+    const qs = new URLSearchParams();
+    if (params?.unvalidated_only !== undefined) qs.set("unvalidated_only", "true");
+    if (params?.limit !== undefined) qs.set("limit", String(params.limit));
+    const q = qs.toString();
+    return request<{ validated: number; invalid: number; total: number }>(
+      `/contacts/validate${q ? `?${q}` : ""}`,
+      { method: "POST" },
+    );
   },
 
   companies: (params?: Record<string, string | number | undefined>) => {

@@ -73,6 +73,7 @@ class ContactOut(ORMBase):
     email_valid: bool
     mx_ok: bool
     is_role_address: bool
+    validated_at: Optional[datetime] = None
     source: Optional[str] = None
     assigned_account: Optional[str] = None
     status: str

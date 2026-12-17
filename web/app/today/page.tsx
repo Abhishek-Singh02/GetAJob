@@ -12,7 +12,6 @@ export default function TodayPage() {
   const [skipped, setSkipped] = useState<Record<string, number>>({});
   const [summary, setSummary] = useState<QueueSummary | null>(null);
   const [hidden, setHidden] = useState<Set<number>>(new Set());
-
   const accounts = useQuery({ queryKey: ["accounts"], queryFn: api.accounts });
   const run = useQuery({
     queryKey: ["run"],
@@ -81,6 +80,17 @@ export default function TodayPage() {
             <Badge color={statusColor(run.data.status)}>{run.data.status}</Badge>
             <span className="text-sm text-slate-600">sent {run.data.sent_count}</span>
             <span className="text-sm text-slate-600">failed {run.data.failed_count}</span>
+            {summary?.next_send_at && run.data.status === "running" && (
+              <span className="text-sm text-slate-600 ml-3">
+                next send{" "}
+                <time dateTime={summary.next_send_at}>
+                  {new Date(summary.next_send_at).toLocaleTimeString([], {
+                    hour: "2-digit",
+                    minute: "2-digit",
+                  })}
+                </time>
+              </span>
+            )}
           </div>
           {run.data.pause_reason && (
             <p className="mt-1 text-sm text-red-600">Paused: {run.data.pause_reason}</p>

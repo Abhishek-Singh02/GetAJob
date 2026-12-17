@@ -1,10 +1,11 @@
 "use client";
 
 import { ColumnDef } from "@tanstack/react-table";
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useMutation, useQuery } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 import { api, Contact } from "@/lib/api";
 import { Badge, statusColor } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import { DataTable } from "@/components/ui/data-table";
 
 const PAGE_SIZE = 100;
@@ -14,6 +15,10 @@ export default function ContactsPage() {
   const [validOnly, setValidOnly] = useState(false);
   const [company, setCompany] = useState("");
   const [page, setPage] = useState(0);
+
+  const validate = useMutation({
+    mutationFn: api.validateContacts,
+  });
 
   const { data, isLoading, error } = useQuery({
     queryKey: ["contacts", status, validOnly, company, page],
@@ -48,7 +53,7 @@ export default function ContactsPage() {
         cell: ({ row }) => row.original.company_name || "–",
       },
       {
-        accessorKey: "role_title",
+        accessorKey: "is_role_address",
         header: "Role",
         cell: ({ row }) => row.original.role_title || "–",
       },
@@ -68,6 +73,15 @@ export default function ContactsPage() {
           <Badge color={row.original.mx_ok ? "green" : "amber"}>
             {row.original.mx_ok ? "ok" : "fail"}
           </Badge>
+        ),
+      },
+      {
+        accessorKey: "validated_at",
+        header: "Validated",
+        cell: ({ row }) => (
+          <span className="text-xs text-slate-500 font-mono">
+            {row.original.validated_at ? new Date(row.original.validated_at).toLocaleString() : "–"}
+          </span>
         ),
       },
       {
@@ -133,6 +147,14 @@ export default function ContactsPage() {
             />
             <span className="text-sm">Valid only</span>
           </label>
+          <button
+            type="button"
+            disabled={validate.isPending}
+            onClick={() => validate.mutate({ unvalidated_only: true })}
+            className="rounded-md border border-slate-300 bg-white px-3 py-1 text-sm disabled:opacity-40"
+          >
+            {validate.isPending ? "Validating…" : "Validate unvalidated"}
+          </button>
         </div>
       </div>
 

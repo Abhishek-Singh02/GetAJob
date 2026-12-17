@@ -2,9 +2,11 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 
 from backend.app.api.deps import get_db
-from backend.app.models import Company, Contact
+from backend.app.models import Company, Contact, ContactStatus
 from backend.app.schemas import ContactOut
 from backend.app.services import career_pages, resolver
+from backend.app.services.timeutil import now_local
+from backend.app.config import config_yaml
 
 router = APIRouter(prefix="/contacts", tags=["contacts"])
 
@@ -20,6 +22,7 @@ def _to_out(contact: Contact, company_name: str | None) -> ContactOut:
         email_valid=bool(contact.email_valid),
         mx_ok=bool(contact.mx_ok),
         is_role_address=bool(contact.is_role_address),
+        validated_at=contact.validated_at,
         source=contact.source,
         assigned_account=contact.assigned_account,
         status=contact.status.value if hasattr(contact.status, "value") else contact.status,
@@ -87,3 +90,33 @@ def discover_emails(domain: str, company_name: str | None = None, db: Session = 
         stored += 1
     db.commit()
     return {"found": len(emails), "stored": stored, "emails": emails}
+
+
+@router.post("/validate")
+def validate_contacts(
+    unvalidated_only: bool = Query(False),
+    limit: int = Query(500, le=5000),
+    db: Session = Depends(get_db),
+):
+    """Validate email addresses (syntax + MX) and mark is_role_address."""
+    query = db.query(Contact)
+    if unvalidated_only:
+        query = query.filter((Contact.validated_at.is_(None)) | (Contact.email_valid.is_(None)))
+    contacts = query.order_by(Contact.id.asc()).limit(limit).all()
+
+    validated = 0
+    invalid = 0
+    for contact in contacts:
+        is_valid, mx_ok, _error = resolver.validate_email_address(contact.email)
+        contact.email_valid = is_valid
+        contact.mx_ok = mx_ok
+        contact.is_role_address = contact.email.split("@")[0].lower() in {
+            "admin", "support", "info", "sales", "contact", "help", "billing",
+            "hr", "careers", "jobs", "recruitment", "noreply", "no-reply",
+            "webmaster", "postmaster", "hostmaster",
+        }
+        contact.validated_at = now_local(config_yaml)
+        validated += 1 if is_valid else 0
+        invalid += 0 if is_valid else 1
+    db.commit()
+    return {"validated": validated, "invalid": invalid, "total": len(contacts)}

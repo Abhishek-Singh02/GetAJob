@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from sqlalchemy import func
 from sqlalchemy.orm import Session
@@ -41,6 +41,19 @@ DEFAULT_APPLICATION_SUBJECT = APPLICATION_SUBJECT
 DEFAULT_APPLICATION_BODY = APPLICATION_BODY
 DEFAULT_OUTREACH_SUBJECT = OUTREACH_SUBJECT
 DEFAULT_OUTREACH_BODY = OUTREACH_BODY
+
+_OUTREACH_COUNTER = 0
+
+
+def _next_scheduled(config: dict) -> datetime:
+    """Return the next send slot, staggered by the configured delay so sends
+    are paced instead of all firing at once."""
+    global _OUTREACH_COUNTER
+    delay = (config.get("sending") or {}).get("delay_seconds", [120, 300])
+    delay_hi = max(int(delay[1] if isinstance(delay, (list, tuple)) else delay), 60)
+    base = now_local(config).replace(tzinfo=None)
+    _OUTREACH_COUNTER += 1
+    return base + timedelta(seconds=delay_hi * _OUTREACH_COUNTER)
 
 OUTREACH_CONTACT_STATUSES = (
     ContactStatus.NEW,
@@ -91,6 +104,7 @@ class BuildResult:
     created: list[dict] = field(default_factory=list)
     skipped: dict[str, int] = field(default_factory=dict)
     summary: dict = field(default_factory=dict)
+    next_send_at: datetime | None = None
 
     def skip(self, reason: str) -> None:
         self.skipped[reason] = self.skipped.get(reason, 0) + 1
@@ -334,7 +348,7 @@ def _queue_application(db, account, contact, job, config, result: BuildResult) -
         subject=subject,
         body=body,
         status=EmailStatus.QUEUED,
-        scheduled_for=now_local(config).replace(tzinfo=None),
+        scheduled_for=_next_scheduled(config),
         kind="application",
         day_key=_day_key(config),
     )
@@ -342,7 +356,7 @@ def _queue_application(db, account, contact, job, config, result: BuildResult) -
     db.flush()
     contact.assigned_account = contact.assigned_account or account.label
     contact.status = ContactStatus.QUEUED
-    result.created.append(_preview(email, contact, job))
+    result.created.append(_preview(email, contact, None))
     return True
 
 
@@ -385,12 +399,13 @@ def _queue_outreach(
         subject=subject,
         body=body,
         status=EmailStatus.QUEUED,
-        scheduled_for=now_local(config).replace(tzinfo=None),
+        scheduled_for=_next_scheduled(config),
         kind="outreach",
         day_key=_day_key(config),
     )
     db.add(email)
     db.flush()
+
     contact.assigned_account = contact.assigned_account or account.label
     contact.status = ContactStatus.QUEUED
     result.created.append(_preview(email, contact, None))
@@ -410,6 +425,7 @@ def _preview(email: Email, contact: Contact, job: Job | None) -> dict:
         "kind": email.kind,
         "subject": email.subject,
         "body": email.body,
+        "scheduled_for": email.scheduled_for.isoformat() if email.scheduled_for else None,
     }
 
 
@@ -450,7 +466,11 @@ def _build_account_a(db: Session, account: Account, config: dict, result: BuildR
                     continue
                 contact = (
                     db.query(Contact)
-                    .filter(Contact.email == email, Contact.source == "job_post")
+                    .filter(
+                        Contact.email == email,
+                        Contact.source == "job_post",
+                        Contact.email_valid.is_(True),
+                    )
                     .first()
                 )
                 if contact and contact.company_id == job.company_id:
@@ -732,6 +752,14 @@ def build_queue(db: Session, config: dict | None = None) -> BuildResult:
 
     db.commit()
 
+    # Earliest queued send slot -> "time remaining until next send".
+    next_send = (
+        db.query(func.min(Email.scheduled_for))
+        .filter(Email.status == EmailStatus.QUEUED, Email.day_key == _day_key(config))
+        .scalar()
+    )
+    result.next_send_at = next_send
+
     allowed = _allowed_recipients(config)
     result.summary = {
         "date": _day_key(config),
@@ -750,5 +778,6 @@ def build_queue(db: Session, config: dict | None = None) -> BuildResult:
             linked_jobs,
             linking.get("linked", 0),
         ),
+        "next_send_at": result.next_send_at.isoformat() if result.next_send_at else None,
     }
     return result

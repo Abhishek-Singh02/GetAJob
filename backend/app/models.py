@@ -102,6 +102,7 @@ class Contact(Base):
     email_valid = Column(Boolean, default=True)
     mx_ok = Column(Boolean, default=True)
     is_role_address = Column(Boolean, default=False)
+    validated_at = Column(DateTime(timezone=True), nullable=True)
     source = Column(String) # sheet, job_post, manual
     assigned_account = Column(String, nullable=True) # A or B
     status = Column(Enum(ContactStatus), default=ContactStatus.NEW)

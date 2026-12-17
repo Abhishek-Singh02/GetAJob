@@ -180,7 +180,7 @@ All tables have `id`, `created_at`, `updated_at`.
 | --- | --- |
 | `jobs` | `source`, `scrape_source_id` (nullable FK to `scrape_sources`), `job_url` (UNIQUE), `dedupe_hash` (UNIQUE: normalized title+company+location), `title`, `company_name`, `company_id` (nullable FK), `location`, `is_remote`, `description`, `date_posted`, `salary_min/max`, `emails_found`, `keyword_hits`, `score`, `score_reason`, `matched_keywords` (JSON), `role_family`, `resume_choice` (A/B), `status` (new, scored, shortlisted, queued, applied, replied, rejected, ignored) |
 | `companies` | `name`, `normalized_name` (UNIQUE), `domain`, `notes` |
-| `contacts` | `company_id`, `name`, `email` (UNIQUE, lowercase), `role_title`, `email_valid`, `mx_ok`, `is_role_address`, `source` (sheet, job\_post, manual), `assigned_account` (A/B, set at first send, never changed), `status` (new, queued, sent, replied, bounced, suppressed) |
+| `contacts` | `company_id`, `name`, `email` (UNIQUE, lowercase), `role_title`, `email_valid`, `mx_ok`, `is_role_address`, `validated_at`, `source` (sheet, job\_post, manual), `assigned_account` (A/B, set at first send, never changed), `status` (new, queued, sent, replied, bounced, suppressed) |
 | `accounts` | `label` (A/B), `address`, `role`, `sent_total`, `started_on`, `paused` (bool), `paused_reason`, `daily_cap_override` |
 | `documents` | `label` (resume\_a, resume\_b, cover\_a, cover\_b), `path`, `profile_json` (skills, titles, years, domains), `role_families` |
 | `templates` | `name`, `role_family`, `kind` (application, outreach, followup), `subject`, `body_text`, `body_html` (optional), `active` |
