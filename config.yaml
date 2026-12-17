@@ -1,15 +1,21 @@
 search_profiles:
   - name: frontend-fullstack
-    terms: ["react developer", "next.js developer", "full stack developer", "frontend engineer"]
+    terms:
+      [
+        "react developer",
+        "next.js developer",
+        "full stack developer",
+        "frontend engineer",
+      ]
     locations: ["Pune", "Remote India", "Bengaluru"]
     sites: [indeed, naukri]
     hours_old: 72
-    results_wanted: 50
+    results_wanted: 100
     country_indeed: India
 
 linkedin:
   enabled: false
-  results_wanted: 20
+  results_wanted: 100
 
 # Where and how the scraper pulls jobs from.
 scraping:
@@ -69,8 +75,25 @@ matching:
   target_locations: ["pune", "remote", "work from home", "wfh"]
   target_location_regions: ["mh, india", "maharashtra", "pune, maharashtra"]
   target_role_keywords:
-    frontend: ["frontend", "front-end", "react", "next.js", "ui engineer", "web developer"]
-    backend: ["backend", "back-end", "back end", "node", "api", "server", "microservice"]
+    frontend:
+      [
+        "frontend",
+        "front-end",
+        "react",
+        "next.js",
+        "ui engineer",
+        "web developer",
+      ]
+    backend:
+      [
+        "backend",
+        "back-end",
+        "back end",
+        "node",
+        "api",
+        "server",
+        "microservice",
+      ]
     fullstack: ["fullstack", "full stack", "full-stack"]
     senior: ["senior", "staff", "lead", "principal", "architect"]
   max_ctc_lpa: 20
@@ -112,10 +135,17 @@ profile:
 accounts:
   A:
     role: targeted
-    ramp: {days_1_3: 10, days_4_7: 20, week_2: 30, week_3_plus: 40}
+    ramp: { days_1_3: 10, days_4_7: 20, week_2: 30, week_3_plus: 40 }
   B:
     role: bulk
-    ramp: {days_1_3: 8, days_4_7: 12, week_2: 18, week_3_plus: 25, week_4_plus: 30}
+    ramp:
+      {
+        days_1_3: 8,
+        days_4_7: 12,
+        week_2: 18,
+        week_3_plus: 25,
+        week_4_plus: 30,
+      }
 
 queue:
   max_contacts_per_company: 2

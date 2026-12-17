@@ -1,9 +1,10 @@
 import pytest
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
-from backend.app.models import Base
+from backend.app.models import Base, Company, Contact, Job, JobStatus
 from backend.app.services.importer import (
     company_name_from_domain,
+    create_contacts_from_job_emails,
     import_hr_sheet,
     normalize_company_name,
     resolve_company_name,
@@ -62,3 +63,29 @@ def test_resolve_company_name_falls_back_to_domain_for_placeholders():
     assert resolve_company_name(None, "acme.com") == "Acme"
     assert resolve_company_name("Co", None) == "Co"
     assert normalize_company_name("Acme Corp") == "acme"
+
+
+def test_create_contacts_from_job_emails_dedups_within_batch():
+    """Two jobs sharing an email must not both create a Contact (UNIQUE constraint)."""
+    db = SessionLocal()
+    company = Company(name="Figma", normalized_name="figma")
+    db.add(company)
+    db.flush()
+
+    job_a = Job(source="indeed", job_url="u-a", dedupe_hash="h-a", title="FE",
+                company_name="Figma", company_id=company.id,
+                emails_found=["hr@figma.com", "recruiting@figma.com"],
+                status=JobStatus.NEW)
+    job_b = Job(source="indeed", job_url="u-b", dedupe_hash="h-b", title="SE",
+                company_name="Figma", company_id=company.id,
+                emails_found=["hr@figma.com"],
+                status=JobStatus.NEW)
+    db.add_all([job_a, job_b])
+    db.commit()
+
+    result = create_contacts_from_job_emails(db)
+    assert result["created"] == 2
+    assert result["skipped"] == 1
+    assert db.query(Job).filter(Job.company_name == "Figma").count() == 2
+    assert db.query(Contact).filter(Contact.email == "hr@figma.com").count() == 1
+    db.close()

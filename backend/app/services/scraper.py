@@ -20,6 +20,7 @@ from backend.app.models import (
 )
 from backend.app.services import ats_backends, job_sources
 from backend.app.services.http_client import get_client
+from backend.app.services.career_pages import extract_emails
 
 logger = logging.getLogger(__name__)
 
@@ -102,7 +103,9 @@ def _job_from_row(
     title = _get(row, "title")
     company = _get(row, "company")
     location = _get(row, "location")
+    description = _get(row, "description")
     salary_min, salary_max = _salary(row)
+    emails_found = extract_emails(description or "")
     return Job(
         source=str(_get(row, "site", "unknown")),
         job_url=str(job_url),
@@ -112,10 +115,11 @@ def _job_from_row(
         company_id=company_id,
         location=location,
         is_remote=bool(_get(row, "is_remote", False)),
-        description=_get(row, "description"),
+        description=description,
         date_posted=_get(row, "date_posted"),
         salary_min=salary_min,
         salary_max=salary_max,
+        emails_found=emails_found,
         scrape_source_id=source_id,
         status=JobStatus.NEW,
     )

@@ -28,12 +28,17 @@ async def start_run(db: Session = Depends(get_db)):
     active = (
         db.query(Run)
         .filter(Run.status.in_([RunStatus.RUNNING, RunStatus.STOPPING]))
+        .order_by(Run.id.desc())
         .first()
     )
     if active:
-        raise HTTPException(status_code=409, detail="A run is already in progress")
-
-    queue_service.build_queue(db)
+        handle = _ACTIVE.get(active.id)
+        if handle and handle.task and not handle.task.done():
+            # Genuinely running; refuse.
+            raise HTTPException(status_code=409, detail="A run is already in progress")
+        # Stale run (server restarted / task lost): mark stopped and proceed.
+        active.status = RunStatus.STOPPED
+        db.commit()
 
     run = Run(status=RunStatus.RUNNING)
     db.add(run)
@@ -61,6 +66,10 @@ def stop_run(db: Session = Depends(get_db)):
     handle = _ACTIVE.get(run.id)
     if handle:
         handle.stop_event.set()
+    else:
+        # No in-memory task (server restarted); nothing to interrupt.
+        run.status = RunStatus.STOPPED
+        db.commit()
     return run
 
 

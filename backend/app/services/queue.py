@@ -25,6 +25,10 @@ from backend.app.models import (
 )
 from backend.app.services import templates as tpl
 from backend.app.services.company_match import link_jobs_to_companies
+from backend.app.services.importer import (
+    backfill_job_emails,
+    create_contacts_from_job_emails,
+)
 from backend.app.services.default_templates import (
     APPLICATION_BODY,
     APPLICATION_SUBJECT,
@@ -436,18 +440,39 @@ def _build_account_a(db: Session, account: Account, config: dict, result: BuildR
     for job in linked_jobs:
         if remaining <= 0:
             break
-        contacts = (
+
+        # Priority 1: job_post contacts from this specific job's emails_found
+        job_post_contacts = []
+        if job.emails_found:
+            for email in job.emails_found:
+                email = email.strip().lower()
+                if not email:
+                    continue
+                contact = (
+                    db.query(Contact)
+                    .filter(Contact.email == email, Contact.source == "job_post")
+                    .first()
+                )
+                if contact and contact.company_id == job.company_id:
+                    job_post_contacts.append(contact)
+
+        # Priority 2: sheet contacts for this company
+        sheet_contacts = (
             db.query(Contact)
             .filter(
                 Contact.company_id == job.company_id,
                 Contact.email_valid.is_(True),
+                Contact.source == "sheet",
                 Contact.status == ContactStatus.NEW,
             )
             .all()
         )
+
+        contacts = job_post_contacts + sheet_contacts
         if not contacts:
             stats.skip("no_contact")
             continue
+
         for contact in contacts:
             if remaining <= 0:
                 break
@@ -575,6 +600,55 @@ def _build_account_b(db: Session, account: Account, config: dict, result: BuildR
     return stats
 
 
+def _reset_queued_contacts(db: Session, config: dict) -> int:
+    """
+    Clear stale QUEUED emails from a previous unfinished build and reset their
+    contacts back to NEW so they can be considered again today. Contacts with a
+    SENT email today keep their state (nothing to redo).
+    """
+    start = _day_start(config)
+    today_start = start.replace(tzinfo=None)
+
+    queued_contact_ids = [
+        cid
+        for (cid,) in db.query(Email.contact_id)
+        .filter(
+            Email.status == EmailStatus.QUEUED,
+            Email.created_at >= today_start,
+        )
+        .distinct()
+        .all()
+    ]
+
+    reset_ids = []
+    for contact_id in queued_contact_ids:
+        sent_today = (
+            db.query(Email.id)
+            .filter(
+                Email.contact_id == contact_id,
+                Email.status == EmailStatus.SENT,
+                Email.created_at >= today_start,
+            )
+            .first()
+        )
+        if sent_today is None:
+            reset_ids.append(contact_id)
+
+    count = len(reset_ids)
+    if count:
+        db.query(Email).filter(
+            Email.contact_id.in_(reset_ids),
+            Email.status == EmailStatus.QUEUED,
+            Email.created_at >= today_start,
+        ).delete(synchronize_session=False)
+        db.query(Contact).filter(Contact.id.in_(reset_ids)).update(
+            {Contact.status: ContactStatus.NEW, Contact.assigned_account: None},
+            synchronize_session=False,
+        )
+        db.flush()
+    return count
+
+
 def _notes(
     config: dict,
     account_stats: list[AccountStats],
@@ -631,7 +705,13 @@ def build_queue(db: Session, config: dict | None = None) -> BuildResult:
     global _COMPANY_NAMES
     _COMPANY_NAMES = {c.id: c.name for c in db.query(Company).all()}
 
+    # Reset contacts left QUEUED from a previous build that never sent, so they
+    # can be considered again today. Contacts with a SENT email today stay as-is.
+    _reset_queued_contacts(db, config)
+
     linking = link_jobs_to_companies(db)
+    backfilled = backfill_job_emails(db)
+    job_post_contacts = create_contacts_from_job_emails(db)
 
     accounts = {a.label: a for a in db.query(Account).all()}
     account_a = accounts.get("A")
@@ -660,6 +740,8 @@ def build_queue(db: Session, config: dict | None = None) -> BuildResult:
         "shortlisted_jobs": shortlisted_jobs,
         "linked_shortlisted_jobs": linked_jobs,
         "linked_jobs": linking.get("linked", 0),
+        "backfilled_job_emails": backfilled.get("updated", 0),
+        "job_post_contacts_created": job_post_contacts.get("created", 0),
         "accounts": {stats.label: stats.as_dict() for stats in account_stats},
         "notes": _notes(
             config,

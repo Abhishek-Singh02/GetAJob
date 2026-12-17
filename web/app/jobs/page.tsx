@@ -48,15 +48,16 @@ export default function JobsPage() {
     queryFn: () => api.jobs({ ...filters, limit, offset }),
   });
 
-  const counts = useQuery({
-    queryKey: ["jobs-count", status, company, minScore],
-    queryFn: () => api.jobCount(filters),
-  });
-
   const scoring = useQuery({
     queryKey: ["scoring-status"],
     queryFn: api.scoringStatus,
     refetchInterval: (query) => (query.state.data?.running ? 2000 : 10000),
+  });
+
+  const counts = useQuery({
+    queryKey: ["jobs-count", status, company, minScore],
+    queryFn: () => api.jobCount(filters),
+    refetchInterval: (query) => (scoring.data?.running ? 2000 : 10000),
   });
 
   const startScoring = useMutation({

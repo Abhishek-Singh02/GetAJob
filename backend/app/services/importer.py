@@ -6,7 +6,8 @@ import pandas as pd
 from email_validator import EmailNotValidError, validate_email
 
 from backend.app.db import SessionLocal
-from backend.app.models import Company, Contact
+from backend.app.models import Company, Contact, Job
+from backend.app.services.career_pages import extract_emails
 from backend.app.services.resolver import check_mx_record
 
 logger = logging.getLogger(__name__)
@@ -156,3 +157,82 @@ def import_hr_sheet(file_path: str, column_mapping: dict) -> dict:
         raise
     finally:
         db.close()
+
+
+def create_contacts_from_job_emails(db: Session) -> dict:
+    """
+    Create Contact records from emails found in job postings.
+    Only creates contacts for jobs that have emails_found and no existing contact for that email.
+    """
+    jobs = db.query(Job).filter(Job.emails_found.isnot(None)).all()
+    created = 0
+    skipped = 0
+    seen_emails: set[str] = set()
+    for job in jobs:
+        if not job.emails_found:
+            continue
+        for email in job.emails_found:
+            email = email.strip().lower()
+            if not email:
+                continue
+            # Skip if contact already exists (committed or created in this batch)
+            if email in seen_emails:
+                skipped += 1
+                continue
+            if db.query(Contact).filter(Contact.email == email).first():
+                skipped += 1
+                continue
+            seen_emails.add(email)
+            # Try to link to a company
+            company_id = job.company_id
+            if not company_id:
+                # Try to find/create company by name
+                if job.company_name:
+                    normalized = normalize_company_name(job.company_name)
+                    company = db.query(Company).filter(Company.normalized_name == normalized).first()
+                    if not company:
+                        company = Company(
+                            name=job.company_name,
+                            normalized_name=normalized,
+                        )
+                        db.add(company)
+                        db.flush()
+                    company_id = company.id
+            if not company_id:
+                skipped += 1
+                continue
+            db.add(Contact(
+                company_id=company_id,
+                email=email,
+                source="job_post",
+                email_valid=True,  # Assume valid since extracted from job post
+            ))
+            if job.company_id != company_id:
+                job.company_id = company_id
+            created += 1
+    db.commit()
+    logger.info("Created %d job_post contacts, skipped %d", created, skipped)
+    return {"created": created, "skipped": skipped}
+
+
+def backfill_job_emails(db: Session) -> dict:
+    """
+    Extract emails from existing job descriptions that were scraped before
+    email extraction was added (emails_found IS NULL).
+    """
+    jobs = (
+        db.query(Job)
+        .filter(Job.emails_found.is_(None))
+        .filter(Job.description.isnot(None))
+        .all()
+    )
+    updated = 0
+    for job in jobs:
+        emails = extract_emails(job.description or "")
+        if emails:
+            job.emails_found = emails
+            updated += 1
+    if updated:
+        db.commit()
+        logger.info("Backfilled emails_found for %d jobs", updated)
+    return {"updated": updated, "considered": len(jobs)}

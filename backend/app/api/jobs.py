@@ -5,6 +5,10 @@ from backend.app.api.deps import get_db
 from backend.app.models import Job, JobStatus
 from backend.app.schemas import JobOut, JobUpdate
 from backend.app.services.company_match import link_jobs_to_companies
+from backend.app.services.importer import (
+    backfill_job_emails,
+    create_contacts_from_job_emails,
+)
 from backend.app.services.matcher import (
     build_resume_profiles,
     score_ignored_jobs as score_ignored_jobs_service,
@@ -42,6 +46,18 @@ def score_ignored_jobs(limit: int = Query(20, le=200), db: Session = Depends(get
 def link_companies(db: Session = Depends(get_db)):
     """Link scraped jobs to the imported sheet companies."""
     return link_jobs_to_companies(db)
+
+
+@router.post("/create-job-post-contacts")
+def create_job_post_contacts(db: Session = Depends(get_db)):
+    """Create contacts from emails found in job postings."""
+    return create_contacts_from_job_emails(db)
+
+
+@router.post("/backfill-job-emails")
+def backfill_job_emails_endpoint(db: Session = Depends(get_db)):
+    """Extract emails from existing job descriptions scraped before email extraction."""
+    return backfill_job_emails(db)
 
 
 @router.get("/score/status")

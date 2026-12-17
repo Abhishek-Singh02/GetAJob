@@ -128,6 +128,7 @@ def link_jobs_to_companies(db: Session) -> dict:
 
     linked = 0
     reasons: dict[str, int] = {}
+    created_companies = 0
     for job in jobs:
         company_id, reason = match_job_company(
             db,
@@ -140,7 +141,31 @@ def link_jobs_to_companies(db: Session) -> dict:
         if company_id:
             job.company_id = company_id
             linked += 1
+        elif job.company_name:
+            normalized_name = normalize_company_name(job.company_name)
+            if normalized_name:
+                company = (
+                    db.query(Company)
+                    .filter(Company.normalized_name == normalized_name)
+                    .first()
+                )
+                if not company:
+                    company = Company(
+                        name=job.company_name,
+                        normalized_name=normalized_name,
+                    )
+                    db.add(company)
+                    db.flush()
+                    created_companies += 1
+                job.company_id = company.id
+                linked += 1
+                reasons["created_company"] = reasons.get("created_company", 0) + 1
 
     db.commit()
-    logger.info("Linked %d/%d jobs to sheet companies", linked, len(jobs))
-    return {"linked": linked, "considered": len(jobs), "reasons": reasons}
+    logger.info(
+        "Linked %d/%d jobs to sheet companies (%d companies created)",
+        linked,
+        len(jobs),
+        created_companies,
+    )
+    return {"linked": linked, "considered": len(jobs), "reasons": reasons, "companies_created": created_companies}

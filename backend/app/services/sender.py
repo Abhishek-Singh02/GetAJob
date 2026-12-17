@@ -179,21 +179,40 @@ async def run_sender(db_factory, run_id: int, config: dict | None = None, stop_e
     delay_lo, delay_hi = sending.get("delay_seconds", [120, 300])
     reply_to = sending.get("reply_to") or ""
 
+    async def _wait_stop(event: asyncio.Event):
+        await event.wait()
+
+    def _finalize(db: Session, status: RunStatus) -> None:
+        run = db.get(Run, run_id)
+        if run:
+            run.status = status
+            db.commit()
+
     while True:
+        if stop_event and stop_event.is_set():
+            db = db_factory()
+            run = db.get(Run, run_id)
+            if run:
+                run.status = RunStatus.STOPPED
+            db.commit()
+            db.close()
+            break
+
         db: Session = db_factory()
         try:
             run = db.get(Run, run_id)
             if not run or run.status not in (RunStatus.RUNNING,):
+                _finalize(db, RunStatus.STOPPED)
                 break
 
             if not within_window(config):
                 logger.info("Outside send window; stopping loop for now.")
+                _finalize(db, RunStatus.STOPPED)
                 break
 
             email = claim_next_queued(db)
             if not email:
-                run.status = RunStatus.COMPLETED
-                db.commit()
+                _finalize(db, RunStatus.COMPLETED)
                 break
 
             account = db.query(Account).filter(Account.label == email.account_label).first()
@@ -203,12 +222,17 @@ async def run_sender(db_factory, run_id: int, config: dict | None = None, stop_e
                 db.commit()
                 continue
 
-            # Enforce ramp cap today for the account.
+            # Enforce ramp cap today for the account (only counts sends from
+            # today so a historical total can't permanently block new sends).
+            today_start = now_local(config).replace(
+                hour=0, minute=0, second=0, microsecond=0
+            )
             sent_today = (
                 db.query(func.count(Email.id))
                 .filter(
                     Email.account_label == account.label,
                     Email.status == EmailStatus.SENT,
+                    Email.sent_at >= today_start,
                 )
                 .scalar()
                 or 0
@@ -216,6 +240,7 @@ async def run_sender(db_factory, run_id: int, config: dict | None = None, stop_e
             if sent_today >= ramp_cap(account, config):
                 email.status = EmailStatus.QUEUED
                 db.commit()
+                _finalize(db, RunStatus.STOPPED)
                 break
 
             creds = _account_credentials(account.label)
@@ -254,8 +279,28 @@ async def run_sender(db_factory, run_id: int, config: dict | None = None, stop_e
             run = db.get(Run, run_id)
             if run:
                 run.status = RunStatus.STOPPED
-                db.commit()
+            db.commit()
             db.close()
             break
 
-        await asyncio.sleep(random.uniform(delay_lo, delay_hi))
+        if stop_event:
+            # Interruptible delay so stop is responsive instead of waiting the
+            # full 120–300s sleep before honoring stop.
+            sleep_task = asyncio.create_task(asyncio.sleep(random.uniform(delay_lo, delay_hi)))
+            stop_task = asyncio.create_task(_wait_stop(stop_event))
+            _, pending = await asyncio.wait(
+                [sleep_task, stop_task],
+                return_when=asyncio.FIRST_COMPLETED,
+            )
+            for p in pending:
+                p.cancel()
+            if stop_task.done() and not stop_task.cancelled():
+                db = db_factory()
+                run = db.get(Run, run_id)
+                if run:
+                    run.status = RunStatus.STOPPED
+                db.commit()
+                db.close()
+                break
+        else:
+            await asyncio.sleep(random.uniform(delay_lo, delay_hi))
