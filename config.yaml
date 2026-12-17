@@ -160,6 +160,4 @@ queue:
     contacts_per_company_per_day: 1
   # Safety allowlist. When non-empty, ONLY these recipient addresses may be
   # queued. Clear it (set to []) only for a deliberate full-list campaign.
-  allowed_contact_emails:
-    - "abhishek9502as@gmail.com"
-    - "singhabhishek9502as@gmail.com"
+  allowed_contact_emails: []

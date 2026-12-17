@@ -173,8 +173,8 @@ def test_overview_campaign_state_reads_config(client, seeded):
     body = client.get("/overview").json()
     assert body["campaign"]["enabled"] is False
     assert body["campaign"]["companies_per_day"] == 10
-    assert body["campaign"]["allowlist_restricted"] is True
-    assert body["campaign"]["allowlist_size"] == 2
+    assert body["campaign"]["allowlist_restricted"] is False
+    assert body["campaign"]["allowlist_size"] == 0
 
 
 def test_overview_lists_recent_activity(client, seeded):
