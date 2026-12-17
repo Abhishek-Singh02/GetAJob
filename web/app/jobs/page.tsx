@@ -25,7 +25,11 @@ export default function JobsPage() {
   const [status, setStatus] = useState("");
   const [company, setCompany] = useState("");
   const [minScore, setMinScore] = useState("");
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(50);
   const [selected, setSelected] = useState<Job | null>(null);
+
+  const PAGE_SIZE_OPTIONS = [25, 50, 100];
 
   const filters = useMemo(
     () => ({
@@ -36,9 +40,12 @@ export default function JobsPage() {
     [status, company, minScore],
   );
 
+  const limit = pageSize;
+  const offset = (page - 1) * limit;
+
   const { data, isLoading, error } = useQuery({
-    queryKey: ["jobs", status, company, minScore],
-    queryFn: () => api.jobs({ ...filters, limit: 200 }),
+    queryKey: ["jobs", status, company, minScore, limit, offset],
+    queryFn: () => api.jobs({ ...filters, limit, offset }),
   });
 
   const counts = useQuery({
@@ -64,6 +71,15 @@ export default function JobsPage() {
   const stopScoring = useMutation({
     mutationFn: api.stopScoring,
     onSuccess: () => qc.invalidateQueries({ queryKey: ["scoring-status"] }),
+  });
+
+  const scoreIgnored = useMutation({
+    mutationFn: () => api.scoreIgnoredJobs(),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["scoring-status"] });
+      qc.invalidateQueries({ queryKey: ["jobs"] });
+      qc.invalidateQueries({ queryKey: ["jobs-count"] });
+    },
   });
 
   const update = useMutation({
@@ -186,19 +202,83 @@ export default function JobsPage() {
       <ScoringPanel
         status={scoring.data}
         pending={counts.data?.pending_score ?? 0}
+        ignored={scoring.data?.ignored ?? 0}
         onStart={() => startScoring.mutate()}
         onStop={() => stopScoring.mutate()}
+        onScoreIgnored={() => scoreIgnored.mutate()}
         starting={startScoring.isPending}
         stopping={stopScoring.isPending}
-        error={startScoring.error || stopScoring.error}
+        scoringIgnored={scoreIgnored.isPending}
+        error={startScoring.error || stopScoring.error || scoreIgnored.error}
       />
 
       {data && (
         <>
           <p className="text-xs text-slate-500">
-            Showing {data.length} of {counts.data?.total ?? data.length} matching jobs. The table
-            loads up to 200 rows at a time — narrow the filters to see the rest.
+            Showing {data.length} of {counts.data?.total ?? data.length} matching jobs.
           </p>
+          <div className="flex items-center justify-between gap-2 mt-2">
+            <label className="text-xs text-slate-500">
+              Page size
+              <select
+                value={pageSize}
+                onChange={(e) => {
+                  setPageSize(Number(e.target.value));
+                  setPage(1);
+                }}
+                className="rounded-md border border-slate-300 px-2 py-1 text-xs ml-1"
+              >
+                {PAGE_SIZE_OPTIONS.map((s) => (
+                  <option key={s} value={s}>
+                    {s}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <div className="flex gap-1">
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={page === 1 || !counts.data}
+                onClick={() => setPage(1)}
+              >
+                First
+              </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={page === 1 || !counts.data}
+                onClick={() => setPage(page - 1)}
+              >
+                Prev
+              </Button>
+              <span className="text-xs text-slate-600 font-mono">
+                Page {page} of {Math.max(1, Math.ceil((counts.data?.total ?? 0) / pageSize))}
+              </span>
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={
+                  page >= Math.max(1, Math.ceil((counts.data?.total ?? 0) / pageSize)) ||
+                  !counts.data
+                }
+                onClick={() => setPage(page + 1)}
+              >
+                Next
+              </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={
+                  page >= Math.max(1, Math.ceil((counts.data?.total ?? 0) / pageSize)) ||
+                  !counts.data
+                }
+                onClick={() => setPage(Math.max(1, Math.ceil((counts.data?.total ?? 0) / pageSize)))}
+              >
+                Last
+              </Button>
+            </div>
+          </div>
           <DataTable
             columns={columns}
             data={data}
@@ -299,18 +379,24 @@ export default function JobsPage() {
 function ScoringPanel({
   status,
   pending,
+  ignored,
   onStart,
   onStop,
+  onScoreIgnored,
   starting,
   stopping,
+  scoringIgnored,
   error,
 }: {
   status?: ScoringStatus;
   pending: number;
+  ignored: number;
   onStart: () => void;
   onStop: () => void;
+  onScoreIgnored: () => void;
   starting: boolean;
   stopping: boolean;
+  scoringIgnored: boolean;
   error: unknown;
 }) {
   const running = status?.running ?? false;
@@ -348,9 +434,32 @@ function ScoringPanel({
 
       <div className="mt-3 grid gap-3 sm:grid-cols-4">
         <Stat label="Pending" value={pending} />
+        <Stat label="Ignored" value={ignored} />
         <Stat label="Scored" value={status?.scored ?? 0} />
-        <Stat label="Rejected" value={status?.ignored ?? 0} />
         <Stat label="Errors" value={status?.errors ?? 0} />
+      </div>
+
+      <div className="mt-3 flex gap-2">
+        <Button onClick={onStart} disabled={starting || pending === 0}>
+          {starting ? (
+            <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />
+          ) : (
+            <Play className="mr-1.5 h-4 w-4" />
+          )}
+          {pending === 0 ? "Nothing to score" : "Start scoring"}
+        </Button>
+        <Button
+          onClick={onScoreIgnored}
+          disabled={scoringIgnored || ignored === 0}
+          variant="outline"
+        >
+          {scoringIgnored ? (
+            <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />
+          ) : (
+            <AlertTriangle className="mr-1.5 h-4 w-4" />
+          )}
+          {ignored === 0 ? "Nothing to re-score" : "Re-score ignored"}
+        </Button>
       </div>
 
       {running && progress > 0 && (

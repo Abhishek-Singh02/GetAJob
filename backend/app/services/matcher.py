@@ -221,7 +221,10 @@ def build_resume_profiles(db: Session, force: bool = False) -> dict[str, str]:
 
 def score_pending_jobs(db: Session, limit: int = 20) -> dict:
     """
-    Score jobs that have not been scored yet.
+    Score jobs that have not been scored yet (status NEW or SCORED).
+
+    Jobs whose previous score attempt errored are NOT marked ignored — they
+    keep their status so they can be retried on the next run.
 
     Returns the counts plus a `reasons` breakdown so the UI can explain why a
     run produced no scores.
@@ -263,3 +266,29 @@ def score_pending_jobs(db: Session, limit: int = 20) -> dict:
         "errors": errors,
         "reasons": reasons,
     }
+
+
+def score_ignored_jobs(db: Session, limit: int = 20) -> dict:
+    """
+    Reset previously ignored jobs back to NEW so they can be re-scored.
+
+    This is useful when a scoring run failed part-way because of an LLM rate
+    limit — those jobs were left untouched and remain retryable. Returns the
+    same shape as score_pending_jobs.
+    """
+    ids = [
+        row.id
+        for row in db.query(Job.id)
+        .filter(Job.status == JobStatus.IGNORED)
+        .order_by(Job.id.asc())
+        .limit(limit)
+        .all()
+    ]
+    for job_id in ids:
+        job = db.get(Job, job_id)
+        if job:
+            job.status = JobStatus.NEW
+            job.score = None
+            job.score_reason = None
+    db.commit()
+    return score_pending_jobs(db, limit=limit)

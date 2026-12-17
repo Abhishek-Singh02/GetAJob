@@ -438,6 +438,8 @@ export const api = {
     request<Record<string, unknown>>(`/jobs/profiles/build?force=${force}`, { method: "POST" }),
   scoreJobs: (limit = 20) =>
     request<ScoreResponse>(`/jobs/score?limit=${limit}`, { method: "POST" }),
+  scoreIgnoredJobs: (limit = 20) =>
+    request<ScoreResponse>(`/jobs/score/ignored?limit=${limit}`, { method: "POST" }),
   scoringStatus: () => request<ScoringStatus>("/jobs/score/status"),
   startScoring: () => request<ScoringStatus>("/jobs/score/start", { method: "POST" }),
   stopScoring: () => request<ScoringStatus>("/jobs/score/stop", { method: "POST" }),

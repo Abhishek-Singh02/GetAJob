@@ -5,7 +5,11 @@ from backend.app.api.deps import get_db
 from backend.app.models import Job, JobStatus
 from backend.app.schemas import JobOut, JobUpdate
 from backend.app.services.company_match import link_jobs_to_companies
-from backend.app.services.matcher import build_resume_profiles, score_pending_jobs
+from backend.app.services.matcher import (
+    build_resume_profiles,
+    score_ignored_jobs as score_ignored_jobs_service,
+    score_pending_jobs,
+)
 from backend.app.services.scoring_worker import (
     count_pending,
     scoring_worker_state,
@@ -26,6 +30,12 @@ def build_profiles(force: bool = Query(False), db: Session = Depends(get_db)):
 def score_jobs(limit: int = Query(20, le=200), db: Session = Depends(get_db)):
     """Score pending jobs against the cached resume profiles."""
     return score_pending_jobs(db, limit=limit)
+
+
+@router.post("/score/ignored")
+def score_ignored_jobs(limit: int = Query(20, le=200), db: Session = Depends(get_db)):
+    """Reset previously ignored jobs and re-score them."""
+    return score_ignored_jobs_service(db, limit=limit)
 
 
 @router.post("/link-companies")
