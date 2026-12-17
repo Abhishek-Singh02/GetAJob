@@ -92,6 +92,81 @@ def discover_emails(domain: str, company_name: str | None = None, db: Session = 
     return {"found": len(emails), "stored": stored, "emails": emails}
 
 
+@router.post("/recover-bounced")
+def recover_bounced(
+    company: str | None = Query(None),
+    limit: int = Query(50, le=500),
+    db: Session = Depends(get_db),
+):
+    """Find alternative emails for bounced contacts via their company website.
+
+    For each bounced contact, resolve its company domain, scrape the company
+    site for email addresses, validate them, and store usable ones as new
+    contacts (status NEW). The original bounced contact is left as-is so the
+    suppression/backoff logic still applies to the dead address.
+    """
+    query = db.query(Contact).filter(Contact.status == ContactStatus.BOUNCED)
+    if company:
+        query = query.join(Company, Contact.company_id == Company.id).filter(
+            Company.name.ilike(f"%{company}%")
+        )
+    bounced = query.order_by(Contact.id.asc()).limit(limit).all()
+
+    recovered = 0
+    details = []
+    seen_in_run: set[str] = set()
+    for contact in bounced:
+        company_row = db.get(Company, contact.company_id) if contact.company_id else None
+        domain = company_row.domain if company_row else None
+        if not domain:
+            details.append(
+                {
+                    "contact_id": contact.id,
+                    "email": contact.email,
+                    "recovered": 0,
+                    "skipped": "no domain",
+                }
+            )
+            continue
+
+        found = career_pages.find_emails_for_domain(domain)
+        stored = 0
+        for email in found:
+            if email in seen_in_run:
+                continue
+            if db.query(Contact).filter(Contact.email == email).first():
+                continue
+            is_valid, mx_ok, _ = resolver.validate_email_address(email)
+            if not is_valid:
+                continue
+            db.add(
+                Contact(
+                    company_id=contact.company_id,
+                    name=contact.name,
+                    email=email,
+                    role_title=contact.role_title,
+                    source="career_page",
+                    email_valid=is_valid,
+                    mx_ok=mx_ok,
+                    status=ContactStatus.NEW,
+                )
+            )
+            seen_in_run.add(email)
+            stored += 1
+        recovered += stored
+        details.append(
+            {
+                "contact_id": contact.id,
+                "email": contact.email,
+                "domain": domain,
+                "found": len(found),
+                "stored": stored,
+            }
+        )
+    db.commit()
+    return {"recovered": recovered, "processed": len(bounced), "details": details}
+
+
 @router.post("/validate")
 def validate_contacts(
     unvalidated_only: bool = Query(False),

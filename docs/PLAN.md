@@ -399,6 +399,7 @@ must not abort a run, and two scrapes must never overlap.
 - Keep `DRY_RUN=true` until Phase 5 acceptance passes.
 - Never commit `.env` or anything in `data/`.
 - Write tests alongside each phase. Keep functions small and typed.
+- **Every new backend API must have a matching UI surface** (CTA, status badge/indicator, and success/error feedback) on the page that owns the domain — e.g. `POST /contacts/recover-bounced` gets a "Recover bounced emails" button + recovered count on `web/app/contacts/page.tsx`. Do not ship API-only features.
 - Ask before changing any locked decision in section 2.
 - Start with: "Implement Phase 1 from the plan."
 

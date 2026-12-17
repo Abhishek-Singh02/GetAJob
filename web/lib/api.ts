@@ -375,6 +375,17 @@ export const api = {
     );
   },
 
+  recoverBounced: (params?: { company?: string; limit?: number }) => {
+    const qs = new URLSearchParams();
+    if (params?.company) qs.set("company", params.company);
+    if (params?.limit !== undefined) qs.set("limit", String(params.limit));
+    const q = qs.toString();
+    return request<{ recovered: number; processed: number; details: unknown[] }>(
+      `/contacts/recover-bounced${q ? `?${q}` : ""}`,
+      { method: "POST" },
+    );
+  },
+
   companies: (params?: Record<string, string | number | undefined>) => {
     const qs = new URLSearchParams();
     Object.entries(params || {}).forEach(([k, v]) => {

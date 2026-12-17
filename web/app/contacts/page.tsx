@@ -24,6 +24,13 @@ export default function ContactsPage() {
     },
   });
 
+  const recover = useMutation({
+    mutationFn: api.recoverBounced,
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["contacts"] });
+    },
+  });
+
   const { data, isLoading, error } = useQuery({
     queryKey: ["contacts", status, validOnly, company, page],
     queryFn: () =>
@@ -159,6 +166,19 @@ export default function ContactsPage() {
           >
             {validate.isPending ? "Validating…" : "Validate unvalidated"}
           </button>
+          <button
+            type="button"
+            disabled={recover.isPending}
+            onClick={() => recover.mutate({ limit: 50 })}
+            className="rounded-md border border-slate-300 bg-white px-3 py-1 text-sm disabled:opacity-40"
+          >
+            {recover.isPending ? "Recovering…" : "Recover bounced emails"}
+          </button>
+          {recover.isSuccess && recover.data && recover.data.recovered > 0 && (
+            <span className="text-xs text-green-600 font-medium">
+              {recover.data.recovered} new email(s) recovered
+            </span>
+          )}
         </div>
       </div>
 
