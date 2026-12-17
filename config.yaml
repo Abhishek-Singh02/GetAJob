@@ -155,7 +155,7 @@ queue:
   # been contacted today, one contact per company, prioritising companies that
   # have never been emailed.
   sheet_campaign:
-    enabled: false
+    enabled: true
     companies_per_day: 10
     contacts_per_company_per_day: 1
   # Safety allowlist. When non-empty, ONLY these recipient addresses may be

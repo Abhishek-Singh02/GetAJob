@@ -33,16 +33,20 @@ REPLY_TO = ""  # populated from config at send time
 # ---------------------------------------------------------------------------
 # Claiming
 # ---------------------------------------------------------------------------
-def claim_next_queued(db: Session, account_label: str | None = None) -> Email | None:
+def claim_next_queued(db: Session, account_label: str | None = None, skip_paused: bool = True) -> Email | None:
     """
     Atomically claim the next queued email by flipping status queued -> sending.
     Safe against concurrent claimers and against restart (already 'sending' or
     'sent' rows are never reclaimed, and the UNIQUE(contact_id, kind) blocks dupes).
+    When skip_paused is True, emails belonging to a paused account are skipped so
+    other accounts can keep sending while the paused account cools down.
     """
     while True:
         q = db.query(Email.id).filter(Email.status == EmailStatus.QUEUED)
         if account_label:
             q = q.filter(Email.account_label == account_label)
+        if skip_paused:
+            q = q.join(Account, Email.account_label == Account.label).filter(Account.paused.is_(False))  # noqa: E712
         candidate = q.order_by(Email.scheduled_for.asc(), Email.id.asc()).first()
         if not candidate:
             return None
@@ -179,6 +183,9 @@ async def run_sender(db_factory, run_id: int, config: dict | None = None, stop_e
     delay_lo, delay_hi = sending.get("delay_seconds", [120, 300])
     reply_to = sending.get("reply_to") or ""
 
+    async def _sleep_delay(lo: float, hi: float) -> None:
+        await asyncio.sleep(random.uniform(lo, hi))
+
     async def _wait_stop(event: asyncio.Event):
         await event.wait()
 
@@ -210,14 +217,14 @@ async def run_sender(db_factory, run_id: int, config: dict | None = None, stop_e
                 _finalize(db, RunStatus.STOPPED)
                 break
 
-            email = claim_next_queued(db)
+            email = claim_next_queued(db, skip_paused=True)
             if not email:
                 _finalize(db, RunStatus.COMPLETED)
                 break
 
             account = db.query(Account).filter(Account.label == email.account_label).first()
             if not account or account.paused:
-                # Skip this email: requeue so it can be attempted another day.
+                # Claim already skips paused accounts; this is a safety net.
                 email.status = EmailStatus.QUEUED
                 db.commit()
                 continue
