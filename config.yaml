@@ -83,6 +83,10 @@ matching:
         "next.js",
         "ui engineer",
         "web developer",
+        "typescript",
+        "javascript",
+        "frontend developer",
+        "senior frontend",
       ]
     backend:
       [
@@ -93,10 +97,16 @@ matching:
         "api",
         "server",
         "microservice",
+        "python",
+        "fastapi",
+        "django",
+        "golang",
+        "spring boot",
+        "backend engineer",
       ]
-    fullstack: ["fullstack", "full stack", "full-stack"]
-    senior: ["senior", "staff", "lead", "principal", "architect"]
-  max_ctc_lpa: 20
+    fullstack: ["fullstack", "full stack", "full-stack", "fullstack developer", "full-stack engineer", "mern", "mean"]
+    senior: ["senior", "staff", "lead", "principal", "architect", "tech lead", "staff engineer", "engineering manager"]
+  max_ctc_lpa: 30
   min_ctc_lpa: 18
 
 sending:
@@ -107,7 +117,7 @@ sending:
   bounce_pause_threshold: 0.05
   bounce_window: 20
   followup_after_days: 6
-  followups_enabled: false
+  followups_enabled: true
   reply_to: ""
 
 # Candidate profile used in every outbound email.
@@ -155,7 +165,7 @@ queue:
   # been contacted today, one contact per company, prioritising companies that
   # have never been emailed.
   sheet_campaign:
-    enabled: true
+    enabled: false
     companies_per_day: 10
     contacts_per_company_per_day: 1
   # Safety allowlist. When non-empty, ONLY these recipient addresses may be

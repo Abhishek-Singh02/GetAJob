@@ -158,3 +158,50 @@ def test_score_output_rejects_invalid_resume_choice():
             resume_choice="Strong Match",
             red_flags=[],
         )
+
+
+def test_salary_gate_overlap():
+    from backend.app.services.matcher import salary_matches
+    from backend.app.config import config_yaml
+
+    config = config_yaml
+    # 18-20 band.
+    assert salary_matches(Job(title="x", salary_min=1800000, salary_max=2000000)) is True
+    assert salary_matches(Job(title="x", salary_min=1500000, salary_max=1900000)) is True
+    assert salary_matches(Job(title="x", salary_min=1800000, salary_max=2200000)) is True
+    # Below floor: nothing reaches 18.
+    assert salary_matches(Job(title="x", salary_min=1000000, salary_max=1400000)) is False
+    # Above ceiling: nothing under 30.
+    assert salary_matches(Job(title="x", salary_min=3500000, salary_max=4000000)) is False
+    # No salary at all passes through.
+    assert salary_matches(Job(title="x")) is True
+    assert salary_matches(Job(title="x", salary_min=None, salary_max=None)) is True
+    # Only a max: pass if it reaches the floor.
+    assert salary_matches(Job(title="x", salary_max=2000000)) is True
+    assert salary_matches(Job(title="x", salary_max=1000000)) is False
+    # Only a min: pass if it does not exceed the ceiling.
+    assert salary_matches(Job(title="x", salary_min=1900000)) is True
+    assert salary_matches(Job(title="x", salary_min=3500000)) is False
+
+
+def test_extract_ctc_range():
+    from backend.app.services.matcher import extract_ctc
+
+    assert extract_ctc("CTC 18-22 LPA") == (1800000.0, 2200000.0)
+    assert extract_ctc("Salary: ₹20-25 lakhs per annum") == (2000000.0, 2500000.0)
+    assert extract_ctc("15-18 lpa") == (1500000.0, 1800000.0)
+
+
+def test_extract_ctc_single():
+    from backend.app.services.matcher import extract_ctc
+
+    assert extract_ctc("CTC 20 LPA") == (2000000.0, 2000000.0)
+    assert extract_ctc("salary 12 lakhs") == (1200000.0, 1200000.0)
+
+
+def test_extract_ctc_none():
+    from backend.app.services.matcher import extract_ctc
+
+    assert extract_ctc("No salary mentioned") == (None, None)
+    assert extract_ctc("") == (None, None)
+    assert extract_ctc(None) == (None, None)

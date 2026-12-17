@@ -1,4 +1,5 @@
 import json
+import re
 from pypdf import PdfReader
 from backend.app.db import SessionLocal
 from backend.app.models import Job, JobStatus, Document
@@ -6,6 +7,42 @@ from backend.app.schemas import ScoreOutput, ProfileJSON
 from backend.app.services.llm import get_instructor_client
 from backend.app.services.templates import clean_keywords
 from backend.app.config import settings, config_yaml
+
+_CTC_RE = re.compile(
+    r"(?:\b(?:ctc|salary|package|compensation|pay|lpa|lakhs?\b|inr|₹|rs\.?)\D{0,40}?)?"
+    r"(\d+(?:[.,]\d+)?)\s*[-–to]\s*(\d+(?:[.,]\d+)?)\s*(?:lpa|lakhs?|lac|inr|₹|rs\.?)?\b",
+    re.IGNORECASE,
+)
+_SINGLE_CTC_RE = re.compile(
+    r"(?:\b(?:ctc|salary|package|compensation|pay|lpa|lakhs?\b|inr|₹|rs\.?)\D{0,40}?)?"
+    r"(\d+(?:[.,]\d+)?)\s*(?:lpa|lakhs?|lac|inr|₹|rs\.?)?\b",
+    re.IGNORECASE,
+)
+
+
+def extract_ctc(text: str) -> tuple[float | None, float | None]:
+    """Parse "X-Y LPA" style CTC bounds from free text, returning annual INR."""
+    if not text:
+        return None, None
+    m = _CTC_RE.search(text)
+    if m:
+        lo = _parse_lpa(m.group(1))
+        hi = _parse_lpa(m.group(2))
+        if lo is not None and hi is not None and lo <= hi:
+            return lo * 100000.0, hi * 100000.0
+    m = _SINGLE_CTC_RE.search(text)
+    if m:
+        val = _parse_lpa(m.group(1))
+        if val is not None:
+            return val * 100000.0, val * 100000.0
+    return None, None
+
+
+def _parse_lpa(token: str) -> float | None:
+    try:
+        return float(token.replace(",", ""))
+    except (TypeError, ValueError):
+        return None
 
 
 def extract_profile_from_pdf(pdf_path: str) -> ProfileJSON:
@@ -115,14 +152,31 @@ def role_matches(job: Job, config: dict | None = None) -> bool:
 
 
 def salary_matches(job: Job, config: dict | None = None) -> bool:
-    """Salary gate: reject when the posted range cannot reach the target band."""
+    """Salary gate: reject when the posted range does not overlap the target band.
+
+    A job matches when its [salary_min, salary_max] overlaps
+    [min_ctc_lpa, max_ctc_lpa]. With no posted salary there is nothing to gate,
+    so the job passes through.
+    """
     cfg = config or config_yaml
     matching = cfg.get("matching") or {}
-    max_lpa = matching.get("max_ctc_lpa")
-    if not max_lpa or not job.salary_max:
+    floor = float(matching.get("min_ctc_lpa") or 0.0)
+    ceiling = float(matching.get("max_ctc_lpa") or float("inf"))
+    if floor == 0.0 and ceiling == float("inf"):
         return True
-    posted_lpa = float(job.salary_max) / 100000.0
-    return posted_lpa >= float(matching.get("min_ctc_lpa", 0) or 0) * 0.75
+    posted_min = (
+        float(job.salary_min) / 100000.0 if job.salary_min is not None else None
+    )
+    posted_max = (
+        float(job.salary_max) / 100000.0 if job.salary_max is not None else None
+    )
+    if posted_min is None and posted_max is None:
+        return True
+    if posted_min is not None and posted_max is not None:
+        return posted_max >= floor and posted_min <= ceiling
+    if posted_max is not None:
+        return posted_max >= floor
+    return posted_min <= ceiling
 
 
 def process_job(job_id: int) -> dict:
@@ -158,9 +212,21 @@ def process_job(job_id: int) -> dict:
             db.commit()
             return {"outcome": "ignored", "reason": "role"}
 
+        # Populate salary bounds from the description when JobSpy left them empty,
+        # so the CTC gate actually fires on more jobs.
+        if job.salary_min is None and job.salary_max is None:
+            parsed_min, parsed_max = extract_ctc(job.description or "")
+            if parsed_min is not None:
+                job.salary_min = parsed_min
+            if parsed_max is not None:
+                job.salary_max = parsed_max
+            if parsed_min is not None or parsed_max is not None:
+                db.flush()
+
         if not salary_matches(job):
             job.status = JobStatus.IGNORED
-            job.score_reason = f"Salary ceiling {job.salary_max} is below the target band"
+            job.score_reason = f"Salary range does not overlap the target band "
+            f"{matching_cfg.get('min_ctc_lpa')}-{matching_cfg.get('max_ctc_lpa')} LPA"
             db.commit()
             return {"outcome": "ignored", "reason": "salary"}
 
