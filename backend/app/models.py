@@ -167,8 +167,9 @@ class Email(Base):
     scheduled_for = Column(DateTime)
     sent_at = Column(DateTime, nullable=True)
     kind = Column(String)
+    day_key = Column(String, nullable=True, index=True)
     
-    __table_args__ = (UniqueConstraint('contact_id', 'kind', name='_contact_kind_uc'),)
+    __table_args__ = (UniqueConstraint('contact_id', 'kind', 'day_key', name='_contact_kind_uc'),)
 
 class Run(Base):
     __tablename__ = "runs"

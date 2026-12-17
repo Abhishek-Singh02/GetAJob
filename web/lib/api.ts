@@ -212,7 +212,34 @@ export type QueueItem = {
   body: string;
 };
 
-export type QueueBuildResult = { created: QueueItem[]; skipped: Record<string, number> };
+export type QueueAccountSummary = {
+  account: string;
+  paused: boolean;
+  daily_cap: number;
+  remaining_cap: number;
+  queued: number;
+  considered: number;
+  companies: number;
+  jobs: number;
+  reasons: Record<string, number>;
+};
+
+export type QueueSummary = {
+  date: string;
+  allowlist_enabled: boolean;
+  allowlist_size: number;
+  shortlisted_jobs: number;
+  linked_shortlisted_jobs: number;
+  linked_jobs: number;
+  accounts: Record<string, QueueAccountSummary>;
+  notes: string[];
+};
+
+export type QueueBuildResult = {
+  created: QueueItem[];
+  skipped: Record<string, number>;
+  summary: QueueSummary;
+};
 
 export type EmailRecord = {
   id: number;

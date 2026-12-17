@@ -151,8 +151,8 @@ def _store_rows(
     """
     jobs: list[Job] = []
     for row in rows:
-        company_id = None
-        if company_ids:
+        company_id = _get(row, "company_id")
+        if company_id is None and company_ids:
             company_name = str(_get(row, "company", "") or "").strip().lower()
             company_id = company_ids.get(company_name)
         job = _job_from_row(row, source_id=source_id, company_id=company_id)
@@ -184,8 +184,8 @@ def _store_rows_slow(
     """Insert rows one by one, skipping the ones that clash."""
     inserted = 0
     for row in rows:
-        company_id = None
-        if company_ids:
+        company_id = _get(row, "company_id")
+        if company_id is None and company_ids:
             company_name = str(_get(row, "company", "") or "").strip().lower()
             company_id = company_ids.get(company_name)
         job = _job_from_row(row, source_id=source_id, company_id=company_id)
@@ -214,6 +214,9 @@ def _store_row(
     source_id: int | None = None,
     company_id: int | None = None,
 ) -> bool:
+    row_company_id = _get(row, "company_id")
+    if row_company_id is not None:
+        company_id = row_company_id
     job = _job_from_row(row, source_id=source_id, company_id=company_id)
     if job is None:
         return False

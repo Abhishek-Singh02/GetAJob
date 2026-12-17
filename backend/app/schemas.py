@@ -216,6 +216,7 @@ class QueueItem(BaseModel):
 class QueueBuildOut(BaseModel):
     created: list[QueueItem]
     skipped: dict[str, int]
+    summary: dict[str, Any] = Field(default_factory=dict)
 
 
 class EmailOut(ORMBase):

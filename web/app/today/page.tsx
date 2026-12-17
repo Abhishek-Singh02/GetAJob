@@ -2,7 +2,7 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { api, QueueItem } from "@/lib/api";
+import { api, QueueItem, QueueSummary } from "@/lib/api";
 import { Badge, statusColor } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 
@@ -10,6 +10,7 @@ export default function TodayPage() {
   const qc = useQueryClient();
   const [preview, setPreview] = useState<QueueItem[] | null>(null);
   const [skipped, setSkipped] = useState<Record<string, number>>({});
+  const [summary, setSummary] = useState<QueueSummary | null>(null);
   const [hidden, setHidden] = useState<Set<number>>(new Set());
 
   const accounts = useQuery({ queryKey: ["accounts"], queryFn: api.accounts });
@@ -30,6 +31,7 @@ export default function TodayPage() {
     onSuccess: (res) => {
       setPreview(res.created);
       setSkipped(res.skipped);
+      setSummary(res.summary ?? null);
       setHidden(new Set());
       qc.invalidateQueries({ queryKey: ["emails"] });
     },
@@ -122,6 +124,7 @@ export default function TodayPage() {
               </span>
             )}
           </div>
+          {summary && <QueueDiagnostics summary={summary} />}
           <div className="overflow-hidden rounded-lg border border-slate-200 bg-white">
             <table className="w-full text-sm">
               <thead className="bg-slate-50 text-left text-xs uppercase text-slate-500">
@@ -162,7 +165,7 @@ export default function TodayPage() {
                 {preview.length === 0 && (
                   <tr>
                     <td colSpan={6} className="px-3 py-6 text-center text-slate-500">
-                      Nothing to send right now.
+                      Nothing to send right now — see the reasons above.
                     </td>
                   </tr>
                 )}
@@ -170,6 +173,45 @@ export default function TodayPage() {
             </table>
           </div>
         </div>
+      )}
+    </div>
+  );
+}
+
+function QueueDiagnostics({ summary }: { summary: QueueSummary }) {
+  return (
+    <div className="rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm">
+      <p className="font-medium text-slate-800">
+        {summary.linked_shortlisted_jobs}/{summary.shortlisted_jobs} shortlisted jobs linked to an
+        imported company · {summary.linked_jobs} job(s) linked by this build
+      </p>
+      {summary.accounts && (
+        <div className="mt-2 grid gap-2 sm:grid-cols-2">
+          {Object.values(summary.accounts).map((account) => (
+            <div key={account.account} className="rounded border border-amber-200 bg-white p-2">
+              <p className="font-medium text-slate-700">Account {account.account}</p>
+              <p className="text-xs text-slate-600">
+                queued {account.queued} · cap {account.daily_cap} · remaining{" "}
+                {account.remaining_cap} · considered {account.considered}
+                {account.companies ? ` · ${account.companies} companies` : ""}
+              </p>
+              {Object.keys(account.reasons).length > 0 && (
+                <p className="mt-1 text-xs text-slate-500">
+                  {Object.entries(account.reasons)
+                    .map(([reason, count]) => `${reason} (${count})`)
+                    .join(", ")}
+                </p>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+      {summary.notes.length > 0 && (
+        <ul className="mt-2 list-disc space-y-1 pl-5 text-xs text-slate-700">
+          {summary.notes.map((note) => (
+            <li key={note}>{note}</li>
+          ))}
+        </ul>
       )}
     </div>
   );

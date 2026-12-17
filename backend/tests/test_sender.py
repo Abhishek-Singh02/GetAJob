@@ -65,15 +65,50 @@ def test_claim_is_exclusive():
     db.close()
 
 
-def test_unique_contact_kind_blocks_duplicate():
+def test_unique_contact_kind_day_allows_daily_repeat():
     db = Session()
     c = _contact(db, "dup@x.com")
-    db.add(Email(contact_id=c.id, account_label="A", subject="s", body="b", status=EmailStatus.SENT, kind="outreach"))
+    db.add(
+        Email(
+            contact_id=c.id,
+            account_label="A",
+            subject="s",
+            body="b",
+            status=EmailStatus.SENT,
+            kind="outreach",
+            day_key="2026-12-15",
+        )
+    )
     db.commit()
-    db.add(Email(contact_id=c.id, account_label="A", subject="s2", body="b2", status=EmailStatus.QUEUED, kind="outreach"))
+    # Same contact + kind + same day is blocked.
+    db.add(
+        Email(
+            contact_id=c.id,
+            account_label="A",
+            subject="s2",
+            body="b2",
+            status=EmailStatus.QUEUED,
+            kind="outreach",
+            day_key="2026-12-15",
+        )
+    )
     with pytest.raises(IntegrityError):
         db.commit()
     db.rollback()
+
+    # Same contact + kind + next day is allowed.
+    db.add(
+        Email(
+            contact_id=c.id,
+            account_label="A",
+            subject="s3",
+            body="b3",
+            status=EmailStatus.QUEUED,
+            kind="outreach",
+            day_key="2026-12-16",
+        )
+    )
+    db.commit()
     db.close()
 
 

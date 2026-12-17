@@ -99,6 +99,7 @@ async def lifespan(app: FastAPI):
     _seed_documents()
     _seed_templates()
     _warm_scraper()
+    _link_jobs_to_companies()
     if os.getenv("DISABLE_SCHEDULER", "").lower() not in ("1", "true", "yes"):
         from backend.app.workers.scheduler import shutdown_scheduler, start_scheduler
 
@@ -122,6 +123,22 @@ def _warm_scraper() -> None:
             "Database schema is out of date (%s) - run `make migrate`",
             ", ".join(drift),
         )
+
+
+def _link_jobs_to_companies() -> None:
+    """Link scraped jobs to the imported sheet companies so they can be used."""
+    from backend.app.services.company_match import link_jobs_to_companies
+
+    db = SessionLocal()
+    try:
+        result = link_jobs_to_companies(db)
+    except Exception as e:  # noqa: BLE001
+        logger.warning("Could not link jobs to companies: %s", e)
+        return
+    finally:
+        db.close()
+    if result.get("linked"):
+        logger.info("Linked %s job(s) to imported companies", result["linked"])
 
 
 app = FastAPI(title="GetAJob API", lifespan=lifespan)

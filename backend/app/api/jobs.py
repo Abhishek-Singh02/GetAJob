@@ -4,6 +4,7 @@ from sqlalchemy.orm import Session
 from backend.app.api.deps import get_db
 from backend.app.models import Job, JobStatus
 from backend.app.schemas import JobOut, JobUpdate
+from backend.app.services.company_match import link_jobs_to_companies
 from backend.app.services.matcher import build_resume_profiles, score_pending_jobs
 from backend.app.services.scoring_worker import (
     count_pending,
@@ -25,6 +26,12 @@ def build_profiles(force: bool = Query(False), db: Session = Depends(get_db)):
 def score_jobs(limit: int = Query(20, le=200), db: Session = Depends(get_db)):
     """Score pending jobs against the cached resume profiles."""
     return score_pending_jobs(db, limit=limit)
+
+
+@router.post("/link-companies")
+def link_companies(db: Session = Depends(get_db)):
+    """Link scraped jobs to the imported sheet companies."""
+    return link_jobs_to_companies(db)
 
 
 @router.get("/score/status")

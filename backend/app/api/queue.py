@@ -14,4 +14,5 @@ def build_today_queue(db: Session = Depends(get_db)):
     return QueueBuildOut(
         created=[QueueItem(**item) for item in result.created],
         skipped=result.skipped,
+        summary=result.summary,
     )

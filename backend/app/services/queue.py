@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import defaultdict
 from dataclasses import dataclass, field
 from datetime import datetime
 
@@ -23,6 +24,7 @@ from backend.app.models import (
     Template,
 )
 from backend.app.services import templates as tpl
+from backend.app.services.company_match import link_jobs_to_companies
 from backend.app.services.default_templates import (
     APPLICATION_BODY,
     APPLICATION_SUBJECT,
@@ -36,18 +38,62 @@ DEFAULT_APPLICATION_BODY = APPLICATION_BODY
 DEFAULT_OUTREACH_SUBJECT = OUTREACH_SUBJECT
 DEFAULT_OUTREACH_BODY = OUTREACH_BODY
 
+OUTREACH_CONTACT_STATUSES = (
+    ContactStatus.NEW,
+    ContactStatus.QUEUED,
+    ContactStatus.SENT,
+)
+
+
+def _day_key(config: dict) -> str:
+    return now_local(config).strftime("%Y-%m-%d")
+
+
+def _day_start(config: dict) -> datetime:
+    return now_local(config).replace(hour=0, minute=0, second=0, microsecond=0, tzinfo=None)
+
+
+@dataclass
+class AccountStats:
+    label: str
+    paused: bool = False
+    cap: int = 0
+    remaining: int = 0
+    queued: int = 0
+    considered: int = 0
+    companies: int = 0
+    jobs: int = 0
+    reasons: dict[str, int] = field(default_factory=dict)
+
+    def skip(self, reason: str) -> None:
+        self.reasons[reason] = self.reasons.get(reason, 0) + 1
+
+    def as_dict(self) -> dict:
+        return {
+            "account": self.label,
+            "paused": self.paused,
+            "daily_cap": self.cap,
+            "remaining_cap": self.remaining,
+            "queued": self.queued,
+            "considered": self.considered,
+            "companies": self.companies,
+            "jobs": self.jobs,
+            "reasons": self.reasons,
+        }
+
 
 @dataclass
 class BuildResult:
     created: list[dict] = field(default_factory=list)
     skipped: dict[str, int] = field(default_factory=dict)
+    summary: dict = field(default_factory=dict)
 
     def skip(self, reason: str) -> None:
         self.skipped[reason] = self.skipped.get(reason, 0) + 1
 
 
 def _sent_today(db: Session, account_label: str, config: dict) -> int:
-    start = now_local(config).replace(hour=0, minute=0, second=0, microsecond=0)
+    start = _day_start(config)
     return (
         db.query(func.count(Email.id))
         .filter(
@@ -86,8 +132,28 @@ def _contact_has_email(db: Session, contact_id: int) -> bool:
     return db.query(Email.id).filter(Email.contact_id == contact_id).first() is not None
 
 
+def _contact_emailed_today(db: Session, contact_id: int, config: dict) -> bool:
+    start = _day_start(config)
+    return (
+        db.query(Email.id)
+        .filter(Email.contact_id == contact_id, Email.created_at >= start.replace(tzinfo=None))
+        .first()
+        is not None
+    )
+
+
+def _contact_has_application(db: Session, contact_id: int, job_id: int | None = None) -> bool:
+    query = db.query(Email.id).filter(
+        Email.contact_id == contact_id,
+        Email.kind == "application",
+    )
+    if job_id is not None:
+        query = query.filter(Email.job_id == job_id)
+    return query.first() is not None
+
+
 def _company_email_today(db: Session, company_id: int, config: dict) -> bool:
-    start = now_local(config).replace(hour=0, minute=0, second=0, microsecond=0)
+    start = _day_start(config)
     from sqlalchemy import or_
 
     count = (
@@ -105,7 +171,7 @@ def _company_email_today(db: Session, company_id: int, config: dict) -> bool:
 
 
 def _company_emails_today(db: Session, company_id: int, config: dict) -> int:
-    start = now_local(config).replace(hour=0, minute=0, second=0, microsecond=0)
+    start = _day_start(config)
     return (
         db.query(func.count(Email.id))
         .join(Contact, Email.contact_id == Contact.id)
@@ -116,6 +182,18 @@ def _company_emails_today(db: Session, company_id: int, config: dict) -> int:
         .scalar()
         or 0
     )
+
+
+def _companies_emailed_today(db: Session, config: dict) -> set[int]:
+    start = _day_start(config)
+    rows = (
+        db.query(Contact.company_id)
+        .join(Email, Email.contact_id == Contact.id)
+        .filter(Email.created_at >= start.replace(tzinfo=None))
+        .distinct()
+        .all()
+    )
+    return {cid for (cid,) in rows}
 
 
 def _campaign_config(config: dict) -> dict:
@@ -130,7 +208,7 @@ def _campaign_config(config: dict) -> dict:
     }
 
 
-def _sheet_companies(db: Session, config: dict) -> list[int]:
+def _sheet_companies(db: Session, config: dict, order: str = "least_contacted_first") -> list[int]:
     """
     Sheet companies ordered for a day-by-day campaign: companies never contacted
     come first, then the ones contacted longest ago.
@@ -149,6 +227,10 @@ def _sheet_companies(db: Session, config: dict) -> list[int]:
     touched = sorted(
         (last_at, cid) for cid, last_at in rows if last_at is not None
     )
+    if order == "most_contacted_first":
+        return [cid for _last, cid in reversed(touched)] + never
+    if order == "sheet_order":
+        return sorted(cid for cid, _last in rows)
     return never + [cid for _last, cid in touched]
 
 
@@ -160,6 +242,21 @@ def _company_contact_count(db: Session, company_id: int) -> int:
         .scalar()
         or 0
     )
+
+
+def _last_contacted_at(db: Session, contact_ids: list[int]) -> dict[int, datetime]:
+    out: dict[int, datetime] = {}
+    for i in range(0, len(contact_ids), 400):
+        chunk = contact_ids[i : i + 400]
+        rows = (
+            db.query(Email.contact_id, func.max(Email.created_at))
+            .filter(Email.contact_id.in_(chunk))
+            .group_by(Email.contact_id)
+            .all()
+        )
+        for contact_id, last_at in rows:
+            out[contact_id] = last_at
+    return out
 
 
 def _pick_template(db: Session, kind: str, role_family: str | None):
@@ -235,6 +332,7 @@ def _queue_application(db, account, contact, job, config, result: BuildResult) -
         status=EmailStatus.QUEUED,
         scheduled_for=now_local(config).replace(tzinfo=None),
         kind="application",
+        day_key=_day_key(config),
     )
     db.add(email)
     db.flush()
@@ -244,7 +342,14 @@ def _queue_application(db, account, contact, job, config, result: BuildResult) -
     return True
 
 
-def _queue_outreach(db, account, contact, config, result: BuildResult) -> bool:
+def _queue_outreach(
+    db,
+    account,
+    contact,
+    config,
+    result: BuildResult,
+    known_contact: bool,
+) -> bool:
     company_id = contact.company_id
     campaign = _campaign_config(config)
     per_company_per_day = campaign.get("contacts_per_company_per_day") or 1
@@ -256,7 +361,7 @@ def _queue_outreach(db, account, contact, config, result: BuildResult) -> bool:
         result.skip("company_already_emailed_today")
         return False
     max_total = (config.get("queue") or {}).get("max_contacts_per_company", 2)
-    if _company_contact_count(db, company_id) >= max_total:
+    if not known_contact and _company_contact_count(db, company_id) >= max_total:
         result.skip("company_contact_limit")
         return False
 
@@ -278,6 +383,7 @@ def _queue_outreach(db, account, contact, config, result: BuildResult) -> bool:
         status=EmailStatus.QUEUED,
         scheduled_for=now_local(config).replace(tzinfo=None),
         kind="outreach",
+        day_key=_day_key(config),
     )
     db.add(email)
     db.flush()
@@ -303,6 +409,221 @@ def _preview(email: Email, contact: Contact, job: Job | None) -> dict:
     }
 
 
+def _build_account_a(db: Session, account: Account, config: dict, result: BuildResult) -> AccountStats:
+    stats = AccountStats(label=account.label, paused=bool(account.paused))
+    if account.paused:
+        return stats
+    cap = ramp_cap(account, config)
+    remaining = max(0, cap - _sent_today(db, account.label, config))
+    stats.cap = cap
+    stats.remaining = remaining
+    if remaining <= 0:
+        stats.skip("daily_cap_reached")
+        return stats
+
+    jobs = (
+        db.query(Job)
+        .filter(Job.status == JobStatus.SHORTLISTED)
+        .order_by(Job.score.desc().nullslast())
+        .all()
+    )
+    stats.jobs = len(jobs)
+    linked_jobs = [job for job in jobs if job.company_id is not None]
+    stats.companies = len({job.company_id for job in linked_jobs})
+    if len(jobs) > len(linked_jobs):
+        stats.skip("job_without_company")
+
+    for job in linked_jobs:
+        if remaining <= 0:
+            break
+        contacts = (
+            db.query(Contact)
+            .filter(
+                Contact.company_id == job.company_id,
+                Contact.email_valid.is_(True),
+                Contact.status == ContactStatus.NEW,
+            )
+            .all()
+        )
+        if not contacts:
+            stats.skip("no_contact")
+            continue
+        for contact in contacts:
+            if remaining <= 0:
+                break
+            if _suppressed(db, contact.email):
+                result.skip("suppressed")
+                stats.skip("suppressed")
+                continue
+            if not _recipient_allowed(contact.email, config):
+                result.skip("not_allowed")
+                stats.skip("not_allowed")
+                continue
+            if _contact_emailed_today(db, contact.id, config):
+                result.skip("already_emailed_today")
+                stats.skip("already_emailed_today")
+                continue
+            if _contact_has_application(db, contact.id, job.id):
+                result.skip("already_emailed")
+                stats.skip("already_emailed")
+                continue
+            if contact.assigned_account and contact.assigned_account != "A":
+                result.skip("locked_to_other_account")
+                stats.skip("locked_to_other_account")
+                continue
+            if _queue_application(db, account, contact, job, config, result):
+                remaining -= 1
+                stats.remaining = remaining
+                stats.queued += 1
+                break
+
+    return stats
+
+
+def _build_account_b(db: Session, account: Account, config: dict, result: BuildResult) -> AccountStats:
+    """
+    Daily "ask for a job" outreach over the imported company list.
+
+    Every sheet company is a target whether or not it has a scraped job: the
+    rotation starts with the companies contacted longest ago, so each day a
+    different slice of the list is asked.
+    """
+    stats = AccountStats(label=account.label, paused=bool(account.paused))
+    if account.paused:
+        return stats
+    cap = ramp_cap(account, config)
+    remaining = max(0, cap - _sent_today(db, account.label, config))
+    stats.cap = cap
+    stats.remaining = remaining
+    if remaining <= 0:
+        stats.skip("daily_cap_reached")
+        return stats
+
+    campaign = _campaign_config(config)
+    contacts = (
+        db.query(Contact)
+        .filter(
+            Contact.email_valid.is_(True),
+            Contact.source == "sheet",
+            Contact.status.in_(OUTREACH_CONTACT_STATUSES),
+        )
+        .all()
+    )
+    stats.considered = len(contacts)
+    if not contacts:
+        stats.skip("no_contact")
+        return stats
+
+    by_company: dict[int, list[Contact]] = defaultdict(list)
+    for contact in contacts:
+        by_company[contact.company_id].append(contact)
+
+    order = _sheet_companies(db, config, campaign.get("company_order", "least_contacted_first"))
+    company_ids = [cid for cid in order if cid in by_company]
+    known = set(company_ids)
+    company_ids.extend(cid for cid in by_company if cid not in known)
+
+    if campaign.get("enabled"):
+        per_day = campaign.get("companies_per_day") or 0
+        if per_day > 0:
+            today = _companies_emailed_today(db, config)
+            fresh = [cid for cid in company_ids if cid not in today]
+            company_ids = fresh[:per_day]
+
+    last_contacted = _last_contacted_at(db, [contact.id for contact in contacts])
+    today = _day_start(config).date()
+
+    for company_id in company_ids:
+        if remaining <= 0:
+            break
+        stats.companies += 1
+        group = sorted(
+            by_company[company_id],
+            key=lambda c: (
+                last_contacted.get(c.id) is not None,
+                last_contacted.get(c.id) or datetime.max,
+                c.id,
+            ),
+        )
+        for contact in group:
+            if remaining <= 0:
+                break
+            last_at = last_contacted.get(contact.id)
+            known_contact = last_at is not None
+            if known_contact and last_at.date() >= today:
+                result.skip("already_emailed_today")
+                stats.skip("already_emailed_today")
+                continue
+            if _suppressed(db, contact.email):
+                result.skip("suppressed")
+                stats.skip("suppressed")
+                continue
+            if not _recipient_allowed(contact.email, config):
+                result.skip("not_allowed")
+                stats.skip("not_allowed")
+                continue
+            if contact.assigned_account and contact.assigned_account != "B":
+                result.skip("locked_to_other_account")
+                stats.skip("locked_to_other_account")
+                continue
+            if _queue_outreach(db, account, contact, config, result, known_contact):
+                remaining -= 1
+                stats.remaining = remaining
+                stats.queued += 1
+                break
+
+    return stats
+
+
+def _notes(
+    config: dict,
+    account_stats: list[AccountStats],
+    shortlisted_jobs: int,
+    linked_jobs: int,
+    linked_now: int,
+) -> list[str]:
+    notes: list[str] = []
+    allowed = _allowed_recipients(config)
+    if allowed:
+        notes.append(
+            "Recipient allowlist is active: only "
+            f"{len(allowed)} address(es) in config.yaml -> queue.allowed_contact_emails "
+            "may be queued."
+        )
+    if linked_now:
+        notes.append(f"Linked {linked_now} scraped job(s) to imported companies.")
+    if shortlisted_jobs and linked_jobs < shortlisted_jobs:
+        notes.append(
+            f"{shortlisted_jobs - linked_jobs} shortlisted job(s) are not linked to an "
+            "imported company yet, so no application can be built for them."
+        )
+    for stats in account_stats:
+        if stats.paused:
+            notes.append(f"Account {stats.label} is paused.")
+            continue
+        if stats.cap <= 0:
+            notes.append(
+                f"Account {stats.label} has no daily cap configured, so nothing was queued."
+            )
+            continue
+        if stats.remaining <= 0:
+            notes.append(
+                f"Account {stats.label} already used its daily cap of {stats.cap}."
+            )
+        if stats.queued == 0:
+            if stats.label == "A":
+                notes.append(
+                    "Account A queued no application: no shortlisted job has an imported "
+                    "company with a usable contact."
+                )
+            else:
+                notes.append(
+                    "Account B queued no outreach: every contact in the company list was "
+                    "blocked, already contacted today, or capped."
+                )
+    return notes
+
+
 def build_queue(db: Session, config: dict | None = None) -> BuildResult:
     config = config or config_yaml
     result = BuildResult()
@@ -310,110 +631,42 @@ def build_queue(db: Session, config: dict | None = None) -> BuildResult:
     global _COMPANY_NAMES
     _COMPANY_NAMES = {c.id: c.name for c in db.query(Company).all()}
 
+    linking = link_jobs_to_companies(db)
+
     accounts = {a.label: a for a in db.query(Account).all()}
     account_a = accounts.get("A")
     account_b = accounts.get("B")
 
-    # --- Account A: shortlisted jobs with a contact, highest score first ---
-    if account_a and not account_a.paused:
-        remaining = remaining_cap(db, account_a, config)
-        if remaining > 0:
-            jobs = (
-                db.query(Job)
-                .filter(Job.status == JobStatus.SHORTLISTED, Job.company_id.isnot(None))
-                .order_by(Job.score.desc().nullslast())
-                .all()
-            )
-            for job in jobs:
-                if remaining <= 0:
-                    break
-                contacts = (
-                    db.query(Contact)
-                    .filter(
-                        Contact.company_id == job.company_id,
-                        Contact.email_valid.is_(True),
-                        Contact.status == ContactStatus.NEW,
-                    )
-                    .all()
-                )
-                for contact in contacts:
-                    if _suppressed(db, contact.email):
-                        result.skip("suppressed")
-                        continue
-                    if not _recipient_allowed(contact.email, config):
-                        result.skip("not_allowed")
-                        continue
-                    if _contact_has_email(db, contact.id):
-                        result.skip("already_emailed")
-                        continue
-                    if contact.assigned_account and contact.assigned_account != "A":
-                        result.skip("locked_to_other_account")
-                        continue
-                    if _queue_application(db, account_a, contact, job, config, result):
-                        remaining -= 1
-                        break  # one application per job
+    shortlisted_jobs = db.query(Job.id).filter(Job.status == JobStatus.SHORTLISTED).count()
+    linked_jobs = (
+        db.query(Job.id)
+        .filter(Job.status == JobStatus.SHORTLISTED, Job.company_id.isnot(None))
+        .count()
+    )
 
-    # --- Account B: unsent sheet contacts, preferred companies first ---
-    if account_b and not account_b.paused:
-        remaining = remaining_cap(db, account_b, config)
-        if remaining > 0:
-            campaign = _campaign_config(config)
-            preferred = {
-                cid
-                for (cid,) in db.query(Job.company_id)
-                .filter(Job.status == JobStatus.SHORTLISTED, Job.company_id.isnot(None))
-                .distinct()
-                .all()
-            }
-            contacts = (
-                db.query(Contact)
-                .filter(
-                    Contact.email_valid.is_(True),
-                    Contact.status == ContactStatus.NEW,
-                    Contact.source == "sheet",
-                )
-                .all()
-            )
-            contacts.sort(key=lambda c: (c.company_id not in preferred, c.id))
-
-            if campaign.get("enabled"):
-                per_day = campaign.get("companies_per_day") or 0
-                order = _sheet_companies(db, config)
-                allowed_companies = set(order)
-                if per_day > 0:
-                    companies_with_contact_today = {
-                        cid
-                        for (cid,) in db.query(Contact.company_id)
-                        .join(Email, Email.contact_id == Contact.id)
-                        .filter(
-                            Email.created_at
-                            >= now_local(config)
-                            .replace(hour=0, minute=0, second=0, microsecond=0, tzinfo=None)
-                        )
-                        .distinct()
-                        .all()
-                    }
-                    fresh = [cid for cid in order if cid not in companies_with_contact_today]
-                    allowed_companies = set(fresh[:per_day])
-                contacts = [c for c in contacts if c.company_id in allowed_companies]
-
-            for contact in contacts:
-                if remaining <= 0:
-                    break
-                if _suppressed(db, contact.email):
-                    result.skip("suppressed")
-                    continue
-                if not _recipient_allowed(contact.email, config):
-                    result.skip("not_allowed")
-                    continue
-                if _contact_has_email(db, contact.id):
-                    result.skip("already_emailed")
-                    continue
-                if contact.assigned_account and contact.assigned_account != "B":
-                    result.skip("locked_to_other_account")
-                    continue
-                if _queue_outreach(db, account_b, contact, config, result):
-                    remaining -= 1
+    account_stats: list[AccountStats] = []
+    if account_a:
+        account_stats.append(_build_account_a(db, account_a, config, result))
+    if account_b:
+        account_stats.append(_build_account_b(db, account_b, config, result))
 
     db.commit()
+
+    allowed = _allowed_recipients(config)
+    result.summary = {
+        "date": _day_key(config),
+        "allowlist_enabled": bool(allowed),
+        "allowlist_size": len(allowed),
+        "shortlisted_jobs": shortlisted_jobs,
+        "linked_shortlisted_jobs": linked_jobs,
+        "linked_jobs": linking.get("linked", 0),
+        "accounts": {stats.label: stats.as_dict() for stats in account_stats},
+        "notes": _notes(
+            config,
+            account_stats,
+            shortlisted_jobs,
+            linked_jobs,
+            linking.get("linked", 0),
+        ),
+    }
     return result
